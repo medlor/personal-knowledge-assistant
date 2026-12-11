@@ -11,6 +11,12 @@ article section for each claim. You can also browse the knowledge base as a stat
 HTML site with search, opened straight from disk. Optionally it posts a short summary
 of every new source to a Telegram group.
 
+![A practice concept in the HTML site: summary with footnoted claims, tags, the source it came from and the concepts that link to it](docs/images/site-concept.png)
+
+*A concept page from a knowledge base built from 24 claude.dev blog posts and one
+YouTube video. Every claim carries a footnote and a `§` link to the section of the
+saved article it came from.*
+
 ## Goals
 
 - **Capture once, keep forever.** Inputs are stored unmodified in `raw/`. The knowledge
@@ -86,6 +92,12 @@ directly; binary files need a sidecar `raw/<file>.json` with at least `source_ur
 
 ## Browsing the knowledge base
 
+| Overview | Search (press `/`) |
+|---|---|
+| ![Overview page with concept counts per type, most connected concepts and latest sources](docs/images/site-overview.png) | ![Search dropdown ranking concepts for "prompt caching cost"](docs/images/site-search.png) |
+
+![Source page with the article's summary, metadata, links to the original and the saved copy, and the concepts extracted from it](docs/images/site-source.png)
+
 Open `site/index.html` in a browser. It works from the filesystem (`file://`), with
 no server and no network; from Windows under WSL use
 `\\wsl.localhost\<distro>\<repo path>\site\index.html`.
@@ -126,6 +138,7 @@ uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py search "<question>"
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py eval-search     # search recall over the probes
 uv run .agent/skills/knowledge-to-html/scripts/build_site.py              # render site/ (or --out <dir>)
 uv run .agent/skills/summary-to-telegram/scripts/send_summaries.py --dry-run   # preview messages
+uv run .agent/skills/knowledge-to-html/scripts/screenshots.py              # refresh the README images in docs/images/
 ```
 
 The extraction itself needs an agent; see the `raw-to-knowledge-base` skill.
@@ -135,6 +148,7 @@ The extraction itself needs an agent; see the `raw-to-knowledge-base` skill.
 | Path | Purpose | In git |
 |---|---|---|
 | `.agent/skills/` | The five skills, each with its scripts and tests (`.claude/skills` is a symlink). | yes |
+| `docs/images/` | README screenshots of the HTML site ([ADR-0014](concept/adr/0014-readme-screenshots.md)). | yes |
 | `concept/` | Architecture: [design](concept/design.md) and [decision records (ADRs)](concept/adr/). | yes |
 | `AGENTS.md` | Instructions and rules for agents working in this repo (`CLAUDE.md` points to it). | yes |
 | `.claude/settings.json` | Claude Code default model and the search prompt hook. | yes |
