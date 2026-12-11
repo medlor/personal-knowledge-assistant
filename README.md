@@ -7,8 +7,9 @@ place it came from.
 You hand your agent a YouTube link or a blog post. It saves the original, extracts
 the people, tools, topics and practices it mentions into a graph of plain Markdown
 files, and can then answer your questions from it, citing the video timestamp or
-article section for each claim. Optionally it posts a short summary of every new
-source to a Telegram group.
+article section for each claim. You can also browse the knowledge base as a static
+HTML site with search, opened straight from disk. Optionally it posts a short summary
+of every new source to a Telegram group.
 
 ## Goals
 
@@ -19,7 +20,8 @@ source to a Telegram group.
   down to the video timestamp (`&t=754s`) or the article section (`#heading`).
 - **Plain files, no services.** The graph is Markdown with YAML frontmatter in the
   [Open Knowledge Format (OKF v0.3)](https://github.com/open-knowledge-format/open-knowledge-format).
-  No database, no vector store, no server. Readable by humans, agents and any OKF tool.
+  No database, no vector store, no server. Readable by humans, agents and any OKF tool,
+  and rendered to static HTML for browsing.
 - **Deterministic where possible, agentic where needed.** Python scripts fetch, hash,
   index, validate and search. LLM agents only extract and merge knowledge.
 - **Honest answers.** The agent answers from the knowledge base only, checks each
@@ -31,6 +33,7 @@ source to a Telegram group.
 YouTube video ──yt-transcribe──┐
                                ├──▶ raw/ ──raw-to-knowledge-base──▶ knowledge/ ──▶ ask questions
 Web article ───web-transcribe──┘   (inputs)    (parallel subagents)  (OKF graph)
+                                                                         ├──knowledge-to-html──▶ site/ (browse + search)
                                                                          └──summary-to-telegram──▶ Telegram
 ```
 
@@ -39,6 +42,7 @@ Web article ───web-transcribe──┘   (inputs)    (parallel subagents) 
 | `yt-transcribe` | YouTube URL → timestamped transcript with metadata in `raw/`. |
 | `web-transcribe` | Article URL(s) → standalone HTML with its images and a metadata sidecar in `raw/`. |
 | `raw-to-knowledge-base` | Ingests new or changed files from `raw/`: one extraction subagent per file in parallel, then merge, index, validate and a self-check with probe questions. |
+| `knowledge-to-html` | Renders `knowledge/` as a static HTML site in `site/` with backlinks, linked footnotes and in-browser BM25 search. Runs after every ingest. |
 | `summary-to-telegram` | Posts a short summary of each newly ingested source to Telegram (optional). |
 
 Questions are answered by the agent itself: in Claude Code a prompt hook runs a BM25
@@ -71,13 +75,31 @@ Then just talk to the agent:
 | "Transcribe https://www.youtube.com/watch?v=…" | `yt-transcribe` writes `raw/<date>-<channel>-<title>--<id>.md`. |
 | "Save https://example.com/blog/post" | `web-transcribe` writes `raw/<date>-<site>-<title>--<key>.html` (+ `.html.json`, `.assets/`). |
 | "Add the latest 5 posts of example.com/blog" | The agent reads the blog's RSS feed and saves all five. |
-| "Update the knowledge base" | `raw-to-knowledge-base` ingests everything pending into `knowledge/` and sends the Telegram summaries. |
+| "Update the knowledge base" | `raw-to-knowledge-base` ingests everything pending into `knowledge/`, rebuilds `site/` and sends the Telegram summaries. |
+| "Rebuild the HTML site" | `knowledge-to-html` re-renders `site/` (only changed files are written). |
 | "What does my knowledge base say about …?" | The agent searches, reads, checks and answers with citations and a `Found via:` line. |
 
 A fresh clone starts with an empty knowledge base. The first ingest creates
 `knowledge/` and `evals/`. Any other file (notes, PDFs, …) can be dropped into `raw/`
 directly; binary files need a sidecar `raw/<file>.json` with at least `source_url`,
 `retrieved_at` and `title`.
+
+## Browsing the knowledge base
+
+Open `site/index.html` in a browser. It works from the filesystem (`file://`), with
+no server and no network; from Windows under WSL use
+`\\wsl.localhost\<distro>\<repo path>\site\index.html`.
+
+The site has one page per concept with a type sidebar and a rail (outline, sources,
+"linked from", "links to"), plus type pages, a tag index, the change log and an
+overview. Footnotes link to their Source concept, and Source pages link to the
+original URL and the saved raw copy (transcripts with timestamp anchors). The search
+box (press `/`) ranks concepts and raw text with the same BM25 as `kb.py search`,
+computed in the browser from an index built with the site. Pages read fine without
+JavaScript.
+
+`site/` is derived, gitignored and rebuilt by every ingest; never edit it by hand.
+Details: [ADR-0013](concept/adr/0013-static-html-site-with-browser-bm25.md).
 
 ## Telegram setup (optional)
 
@@ -102,6 +124,7 @@ uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py status          # what 
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py validate        # OKF + project rules
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py search "<question>"
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py eval-search     # search recall over the probes
+uv run .agent/skills/knowledge-to-html/scripts/build_site.py              # render site/ (or --out <dir>)
 uv run .agent/skills/summary-to-telegram/scripts/send_summaries.py --dry-run   # preview messages
 ```
 
@@ -111,13 +134,14 @@ The extraction itself needs an agent; see the `raw-to-knowledge-base` skill.
 
 | Path | Purpose | In git |
 |---|---|---|
-| `.agent/skills/` | The four skills, each with its scripts and tests (`.claude/skills` is a symlink). | yes |
+| `.agent/skills/` | The five skills, each with its scripts and tests (`.claude/skills` is a symlink). | yes |
 | `concept/` | Architecture: [design](concept/design.md) and [decision records (ADRs)](concept/adr/). | yes |
 | `AGENTS.md` | Instructions and rules for agents working in this repo (`CLAUDE.md` points to it). | yes |
 | `.claude/settings.json` | Claude Code default model and the search prompt hook. | yes |
 | `.env.sample` | Template for `.env`. | yes |
 | `raw/` | Your inputs and their metadata, never edited. | **no** |
 | `knowledge/` | Your knowledge graph. Start reading at `knowledge/index.md`. | **no** |
+| `site/` | HTML site rendered from `knowledge/`. Open `site/index.html`. | **no** |
 | `evals/probes/` | Probe questions per source, used to check ingest and search. | **no** |
 | `.env`, `.telegram-sent.json` | Telegram secrets and sent state. | **no** |
 
@@ -129,7 +153,8 @@ Your data never goes into git, so this repo can be shared without it. **Back up 
 
 ```bash
 uv run --no-project --with pytest --with pyyaml --with beautifulsoup4 --with pillow \
-  --with readability-lxml --with lxml_html_clean pytest .agent/skills -q
+  --with readability-lxml --with lxml_html_clean --with markdown-it-py --with mdit-py-plugins \
+  pytest .agent/skills -q
 ```
 
 ## Contributing
