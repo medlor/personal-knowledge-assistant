@@ -46,6 +46,7 @@ Web article ───web-transcribe──┘   (inputs)    (parallel subagents) 
 | Skill | Does |
 |---|---|
 | `yt-transcribe` | YouTube URL → timestamped transcript with metadata in `raw/`. |
+| `yt-likes` | Lists the videos you liked (or added to a chosen playlist) since a date, via the YouTube Data API; guides the one-time OAuth setup. |
 | `web-transcribe` | Article URL(s) → standalone HTML with its images and a metadata sidecar in `raw/`. |
 | `raw-to-knowledge-base` | Ingests new or changed files from `raw/`: one extraction subagent per file in parallel, then merge, index, validate and a self-check with probe questions. |
 | `knowledge-to-html` | Renders `knowledge/` as a static HTML site in `site/` with backlinks, linked footnotes and in-browser BM25 search. Runs after every ingest. |
@@ -79,6 +80,7 @@ Then just talk to the agent:
 | You say | What happens |
 |---|---|
 | "Transcribe https://www.youtube.com/watch?v=…" | `yt-transcribe` writes `raw/<date>-<channel>-<title>--<id>.md`. |
+| "What did I like on YouTube lately?" | `yt-likes` lists the new likes and marks the ones already in `raw/`; it asks for credentials, playlist and start date on first use. |
 | "Save https://example.com/blog/post" | `web-transcribe` writes `raw/<date>-<site>-<title>--<key>.html` (+ `.html.json`, `.assets/`). |
 | "Add the latest 5 posts of example.com/blog" | The agent reads the blog's RSS feed and saves all five. |
 | "Update the knowledge base" | `raw-to-knowledge-base` ingests everything pending into `knowledge/`, rebuilds `site/` and sends the Telegram summaries. |
@@ -132,6 +134,7 @@ Everything the skills do can also be run directly from the repo root:
 ```bash
 uv run .agent/skills/yt-transcribe/scripts/yt_transcribe.py "https://www.youtube.com/watch?v=…"
 uv run .agent/skills/web-transcribe/scripts/web_transcribe.py "<url>" ["<url>" …]
+uv run .agent/skills/yt-likes/scripts/yt_likes.py list                  # new likes since YT_SINCE
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py status          # what is pending?
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py validate        # OKF + project rules
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py search "<question>"
