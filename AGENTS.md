@@ -19,6 +19,9 @@ anything structural.
 ## Workflows
 
 - **Add a YouTube video:** run the `yt-transcribe` skill, which writes to `raw/`.
+- **See new YouTube likes:** run the `yt-likes` skill. It lists the videos liked (or added
+  to the playlist set in `.env`) since a start date, and guides the one-time OAuth setup.
+  It ingests nothing; hand chosen URLs to `yt-transcribe`.
 - **Add a web article (blog post etc.):** run the `web-transcribe` skill, which writes
   `raw/<name>.html` + `.html.json` sidecar + `.assets/` images. It takes several URLs.
 - **Add the latest N posts of a blog:** get the URLs and publish dates from the site's
@@ -71,6 +74,7 @@ anything structural.
 
 ```bash
 uv run .agent/skills/yt-transcribe/scripts/yt_transcribe.py <url>
+uv run .agent/skills/yt-likes/scripts/yt_likes.py list|auth|set
 uv run .agent/skills/web-transcribe/scripts/web_transcribe.py <url> [<url> ...] [--force]
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py status|apply-staging|index|validate|text <file>
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py search "<question>" [-n 8] [--no-raw] [--json]

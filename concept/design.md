@@ -40,6 +40,7 @@ flowchart LR
     C[concept/ - architecture docs]
   end
   YT -- yt-transcribe skill --> RAW
+  YT -. yt-likes skill<br/>lists liked videos .-> U[User picks]
   WEB -- web-transcribe skill --> RAW
   OTHER -. future ingest skills .-> RAW
   RAW -- raw-to-knowledge-base skill --> KG
@@ -54,6 +55,7 @@ flowchart LR
 | Component | Location | Responsibility |
 |---|---|---|
 | `yt-transcribe` skill | `.agent/skills/yt-transcribe/` | YouTube URL → `raw/<date>-<channel>-<title>--<id>.md` (frontmatter metadata plus a timestamped transcript). |
+| `yt-likes` skill | `.agent/skills/yt-likes/` | Lists the videos added to one of the user's playlists (default: likes) since `YT_SINCE`, through the YouTube Data API with OAuth (device flow); guides credential setup. Lists only, ingests nothing yet ([ADR-0015](adr/0015-youtube-likes-as-ingest-trigger.md)). |
 | `web-transcribe` skill | `.agent/skills/web-transcribe/` | Article URL → `raw/<date>-<site>-<title>--<urlkey>.html` (standalone, article only) + `.html.json` sidecar + `.assets/` images ([ADR-0006](adr/0006-web-pages-as-raw-input.md)). |
 | `raw-to-knowledge-base` skill | `.agent/skills/raw-to-knowledge-base/` | Orchestrator: status → parallel extraction subagents → merge → index → validate. |
 | `kb.py` | `…/raw-to-knowledge-base/scripts/` | Deterministic steps: `status`, `apply-staging` (moves new concepts, merges additions from new sources, [ADR-0008](adr/0008-mechanical-merge-in-apply-staging.md)), `index`, `validate`, `sha256`, `text` (HTML → Markdown for extraction; selects ≤ 8 images per source for the extractor to view, [ADR-0007](adr/0007-images-read-by-extractor.md)). |
@@ -129,7 +131,7 @@ See [ADR-0003](adr/0003-ingest-state-and-concurrency.md).
 
 | File | Purpose |
 |---|---|
-| `.env` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (template: `.env.sample`). Environment variables override it. |
+| `.env` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (template: `.env.sample`); `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`, `YT_PLAYLIST`, `YT_SINCE`, written by `yt-likes`. Environment variables override it. |
 | `.telegram-sent.json` | Slugs of Source concepts already sent to Telegram. |
 | `site/` | The rendered HTML site; derived. Each build writes only the changed files and removes stale ones. |
 
