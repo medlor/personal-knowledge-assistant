@@ -4,7 +4,8 @@ Turn the videos and articles you consume into a personal, searchable knowledge b
 that AI agents build and maintain for you, where every fact links back to the exact
 place it came from.
 
-You hand your agent a YouTube link or a blog post. It saves the original, extracts
+You hand your agent a YouTube link or a blog post, or you just like a video on
+YouTube and ask what's new. It saves the original, extracts
 the people, tools, topics and practices it mentions into a graph of plain Markdown
 files, and can then answer your questions from it, citing the video timestamp or
 article section for each claim. You can also browse the knowledge base as a static
@@ -36,11 +37,12 @@ saved article it came from.*
 ## How it works
 
 ```
-YouTube video ──yt-transcribe──┐
-                               ├──▶ raw/ ──raw-to-knowledge-base──▶ knowledge/ ──▶ ask questions
-Web article ───web-transcribe──┘   (inputs)    (parallel subagents)  (OKF graph)
-                                                                         ├──knowledge-to-html──▶ site/ (browse + search)
-                                                                         └──summary-to-telegram──▶ Telegram
+YouTube likes ─yt-likes─╮
+YouTube video ──────────┴─yt-transcribe─┐
+                                        ├──▶ raw/ ──raw-to-knowledge-base──▶ knowledge/ ──▶ ask questions
+Web article ─────────────web-transcribe─┘   (inputs)    (parallel subagents)  (OKF graph)
+                                                                                  ├──knowledge-to-html──▶ site/ (browse + search)
+                                                                                  └──summary-to-telegram──▶ Telegram
 ```
 
 | Skill | Does |
@@ -65,6 +67,8 @@ which reads the concepts and, where needed, the raw source.
   inline, so there is no virtualenv to set up (Python 3.12+ is fetched by uv if needed).
 - For YouTube: [Deno](https://deno.com/) or Node.js, which `yt-dlp` needs as its
   JavaScript runtime.
+- For YouTube likes (optional): a free Google Cloud project with the YouTube Data
+  API v3 enabled (one-time setup of about 5 minutes, guided by the agent).
 - For Telegram (optional): a bot token and a group chat ID.
 
 ## Quick start
@@ -81,6 +85,7 @@ Then just talk to the agent:
 |---|---|
 | "Transcribe https://www.youtube.com/watch?v=…" | `yt-transcribe` writes `raw/<date>-<channel>-<title>--<id>.md`. |
 | "What did I like on YouTube lately?" | `yt-likes` lists the new likes and marks the ones already in `raw/`; it asks for credentials, playlist and start date on first use. |
+| "Check my latest YouTube likes and ingest them" | `yt-likes` lists them, `yt-transcribe` saves each one, then `raw-to-knowledge-base` ingests them. |
 | "Save https://example.com/blog/post" | `web-transcribe` writes `raw/<date>-<site>-<title>--<key>.html` (+ `.html.json`, `.assets/`). |
 | "Add the latest 5 posts of example.com/blog" | The agent reads the blog's RSS feed and saves all five. |
 | "Update the knowledge base" | `raw-to-knowledge-base` ingests everything pending into `knowledge/`, rebuilds `site/` and sends the Telegram summaries. |
@@ -114,6 +119,37 @@ JavaScript.
 
 `site/` is derived, gitignored and rebuilt by every ingest; never edit it by hand.
 Details: [ADR-0013](concept/adr/0013-static-html-site-with-browser-bm25.md).
+
+## YouTube likes (optional)
+
+Your likes on YouTube are your reading list. Like a video on your phone or TV, then
+tell the agent "check my latest YouTube likes and ingest them": it lists the videos
+liked since your start date, transcribes the new ones and adds them to the knowledge
+base. Nothing is ingested without being asked: `yt-likes` only lists, and marks
+the videos that are already in `raw/`.
+
+```
+$ uv run .agent/skills/yt-likes/scripts/yt_likes.py list
+{"ok": true, "playlist": "LL", "since": "2026-12-11", "count": 1, "videos": [
+  {"title": "AI Evals Full Course: …", "channel": "…", "added_at": "2026-12-11T20:11:26Z",
+   "url": "https://www.youtube.com/watch?v=…", "in_raw": false}]}
+```
+
+- **What it watches:** *Liked videos* by default, or any playlist of yours. A
+  dedicated "to KB" playlist gives more control than likes.
+- **From when:** only videos added on or after a start date (`today` by default), so
+  your liking history from earlier years isn't pulled in.
+- **Setup:** on first use the agent walks you through it: create a Google Cloud
+  project, enable the YouTube Data API v3, publish the OAuth consent screen (so the
+  token doesn't expire after 7 days), create a *TVs and Limited Input devices* client
+  and hand over its JSON file. You then sign in once by entering a code on the
+  Google page the agent shows you. The script stores the client, refresh token,
+  playlist and start date in `.env` itself; you never edit it.
+- **Access:** read-only (`youtube.readonly`), to your own account only.
+
+Change the playlist or start date any time:
+`yt_likes.py set --playlist likes|<id>|<url> --since today|YYYY-MM-DD`.
+Details: [ADR-0015](concept/adr/0015-youtube-likes-as-ingest-trigger.md).
 
 ## Telegram setup (optional)
 
@@ -150,7 +186,7 @@ The extraction itself needs an agent; see the `raw-to-knowledge-base` skill.
 
 | Path | Purpose | In git |
 |---|---|---|
-| `.agent/skills/` | The five skills, each with its scripts and tests (`.claude/skills` is a symlink). | yes |
+| `.agent/skills/` | The six skills, each with its scripts and tests (`.claude/skills` is a symlink). | yes |
 | `docs/images/` | README screenshots of the HTML site ([ADR-0014](concept/adr/0014-readme-screenshots.md)). | yes |
 | `concept/` | Architecture: [design](concept/design.md) and [decision records (ADRs)](concept/adr/). | yes |
 | `AGENTS.md` | Instructions and rules for agents working in this repo (`CLAUDE.md` points to it). | yes |
@@ -160,7 +196,7 @@ The extraction itself needs an agent; see the `raw-to-knowledge-base` skill.
 | `knowledge/` | Your knowledge graph. Start reading at `knowledge/index.md`. | **no** |
 | `site/` | HTML site rendered from `knowledge/`. Open `site/index.html`. | **no** |
 | `evals/probes/` | Probe questions per source, used to check ingest and search. | **no** |
-| `.env`, `.telegram-sent.json` | Telegram secrets and sent state. | **no** |
+| `.env`, `.telegram-sent.json` | Telegram and YouTube secrets, sent state. | **no** |
 
 Your data never goes into git, so this repo can be shared without it. **Back up `raw/`,
 `knowledge/` and `evals/` yourself** (a private repo, a synced folder or an archive).
