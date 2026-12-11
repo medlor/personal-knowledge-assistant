@@ -33,10 +33,11 @@ silently and are hard to reach from WSL, or the YouTube Data API v3 with OAuth.
 ## Consequences
 
 - One-time Google Cloud setup (project, API, consent screen, OAuth client). The
-  consent screen uses user type **Personal**: only the creator's account can authorize,
-  with no branding, verification or 7-day token expiry. (An External app in *Testing*
-  works too, but its refresh token expires after 7 days; `list` then answers
-  `need: auth` with `invalid_grant`.)
+  consent screen is **External** and must be *published* (In production), which needs
+  a home page and privacy policy URL (any page on a domain the user owns, e.g.
+  `<user>.github.io`). Verification isn't needed for the owner's own account. In
+  *Testing* status Google expires the refresh token after 7 days; `list` then answers
+  `need: auth` (`invalid_grant`). The *Personal* user type did not work for this setup.
 - Each run costs a few API quota units (1 per 50 items) out of the free 10,000 per
   day. Likes come newest first, so paging stops at the first entry older than
   `YT_SINCE`. Other playlists are read in full.

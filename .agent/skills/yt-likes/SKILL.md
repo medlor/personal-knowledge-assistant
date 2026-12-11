@@ -47,11 +47,14 @@ Show these steps to the user (once only; they take ~5 minutes):
 1. In <https://console.cloud.google.com/> create a project (any name), then go to
    **APIs & Services → Library** and enable **YouTube Data API v3**.
 2. **APIs & Services → OAuth consent screen** (Google Auth Platform): user type
-   **Personal**, so only your own Google account can sign in. It needs no branding,
-   domain, privacy policy or verification, and the token doesn't expire after 7 days.
-   The type can't be changed later; a project already set to External needs a new
-   project. (Fallback where Personal isn't offered: External, Testing, yourself as test
-   user; then the login expires every 7 days.)
+   **External**, add yourself as a test user. Under **Branding** fill in the app name,
+   support email and developer email, plus an **app home page** and **privacy policy**
+   URL: both are required to publish. Any page on a domain you own works (e.g.
+   `https://<your-username>.github.io/`); Google doesn't review it for this use.
+   Then, under **Audience**, click **Publish app** (status *In production*). Otherwise
+   Google expires the token after 7 days. Your own account needs no verification; you
+   click through an "unverified app" warning once. (Publishing only lets other people
+   see the consent screen for *their* accounts; nobody gets access to yours.)
 3. **Credentials → Create credentials → OAuth client ID**, type
    **TVs and Limited Input devices**, then **Download JSON**. Give me the file's path
    (on Windows it's usually `/mnt/c/Users/<you>/Downloads/client_secret_….json`) or
