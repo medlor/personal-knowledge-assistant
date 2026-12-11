@@ -42,6 +42,12 @@ change log and an overview. It reads without JavaScript; `/` focuses the search.
    stems and BM25 weights precomputed. `web/bm25.js` scores queries in the browser.
 4. Writes the pages (`pages.py`, `web/site.css`, `web/site.js`).
 
+## README screenshots
+
+`scripts/screenshots.py` captures the four README images in `docs/images/` from
+`site/` with headless Chromium (Playwright; ADR-0014). Run it only when asked to
+refresh them, and only commit them if every source shown is public.
+
 ## Keep in sync
 
 `web/bm25.js` mirrors `kb.py search` (stopwords come from `kb.STOPWORDS`; tokenizer,

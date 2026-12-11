@@ -63,6 +63,7 @@ flowchart LR
 | Probes | `evals/probes/<source slug>.json` | 5–8 questions + answers per Source, checked after each ingest ([ADR-0011](adr/0011-probe-questions-for-dropped-facts.md)). |
 | `summary-to-telegram` skill | `.agent/skills/summary-to-telegram/` | Sends the header and Summary of each not-yet-sent Source concept, stripped of graph references, to a Telegram group; on request (`--details`) it also attaches a standalone HTML page with the Key points ([ADR-0005](adr/0005-summary-to-telegram.md), [ADR-0009](adr/0009-short-telegram-message-and-html-details.md)). |
 | `knowledge-to-html` skill | `.agent/skills/knowledge-to-html/` | `knowledge/` → `site/`: static HTML opened from the filesystem (no server) with backlinks, footnotes linked to their Sources, and in-page BM25 search ranked like `kb.py search` from FTS5 postings precomputed at build time ([ADR-0013](adr/0013-static-html-site-with-browser-bm25.md)). |
+| README screenshots | `docs/images/` | PNGs of `site/` for the README, captured by `knowledge-to-html/scripts/screenshots.py` (Playwright, dev-only) from public sources only ([ADR-0014](adr/0014-readme-screenshots.md)). |
 | Knowledge graph | `knowledge/` | The OKF bundle (bundle root = `knowledge/`). |
 
 Skills live in `.agent/skills/`. `.claude/skills` is a symlink to it, so Claude Code
