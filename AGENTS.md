@@ -12,6 +12,7 @@ anything structural.
 | `knowledge/` | Knowledge graph, an OKF v0.3 bundle derived from `raw/` | no |
 | `concept/` | Architecture: design, system/component view, ADRs | yes |
 | `.agent/skills/` | Skills, each with its own `scripts/` (symlinked as `.claude/skills`) | yes |
+| `site/` | Static HTML site rendered from `knowledge/`, opened from the filesystem ([ADR-0013](concept/adr/0013-static-html-site-with-browser-bm25.md)) | no |
 | `evals/probes/` | Probe questions per Source, to check ingest and search ([ADR-0011](concept/adr/0011-probe-questions-for-dropped-facts.md)) | no |
 | `.claude/settings.json` | Default model (Opus) and the prompt hook that runs `kb.py search` on questions | yes |
 
@@ -28,6 +29,8 @@ anything structural.
   `raw/<file>.json` with at least `{"source_url": ..., "retrieved_at": ..., "title": ...}`.
 - **Build or update the knowledge graph:** run the `raw-to-knowledge-base` skill.
   It ingests pending (new or changed) raw files.
+- **Read the knowledge base as HTML:** open `site/index.html` (rebuilt by every ingest).
+  To rebuild it by hand, run the `knowledge-to-html` skill. Never edit `site/`.
 - **Send new summaries to Telegram:** run the `summary-to-telegram` skill. It is also
   the last step of `raw-to-knowledge-base`. Needs `.env` (see `concept/design.md`).
 - **Answer a question from the knowledge base** ([ADR-0010](concept/adr/0010-question-answering-search-and-checks.md)):
@@ -51,7 +54,7 @@ anything structural.
 ## Rules
 
 1. Never edit files in `raw/`; they are the source of truth. Never commit `.env`,
-   `raw/`, `knowledge/` or `evals/`: the repo holds the solution stack only, the data
+   `raw/`, `knowledge/`, `site/` or `evals/`: the repo holds the solution stack only, the data
    stays local ([ADR-0012](concept/adr/0012-knowledge-data-outside-git.md)).
 2. Edit `knowledge/` only through the `raw-to-knowledge-base` workflow (extract →
    stage → merge → `kb.py index` → `kb.py validate`). Hand edits are lost on a rebuild.
@@ -72,7 +75,8 @@ uv run .agent/skills/web-transcribe/scripts/web_transcribe.py <url> [<url> ...] 
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py status|apply-staging|index|validate|text <file>
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py search "<question>" [-n 8] [--no-raw] [--json]
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py eval-search [-k 5]   # recall@k over evals/probes
+uv run .agent/skills/knowledge-to-html/scripts/build_site.py [--out site]
 uv run .agent/skills/summary-to-telegram/scripts/send_summaries.py [--dry-run] [--mark-sent]
 uv run --no-project --with pytest --with pyyaml --with beautifulsoup4 --with pillow --with readability-lxml \
-  --with lxml_html_clean pytest .agent/skills -q   # all tests
+  --with lxml_html_clean --with markdown-it-py --with mdit-py-plugins pytest .agent/skills -q   # all tests
 ```
