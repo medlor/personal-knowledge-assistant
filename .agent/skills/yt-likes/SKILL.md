@@ -56,7 +56,10 @@ Show these steps to the user (once only; they take ~5 minutes):
    click through an "unverified app" warning once. (Publishing only lets other people
    see the consent screen for *their* accounts; nobody gets access to yours.)
 3. **Credentials → Create credentials → OAuth client ID**, type
-   **TVs and Limited Input devices**, then **Download JSON**. Give me the file's path
+   **TVs and Limited Input devices**. Tick **Use this client for an AI-powered agent**
+   (an agent runs the script; the tag is a self-declaration and grants no extra
+   scopes). If sign-in or `list` then fails with an invalid-token error, create a
+   second client without the tick. Then **Download JSON**. Give me the file's path
    (on Windows it's usually `/mnt/c/Users/<you>/Downloads/client_secret_….json`) or
    attach the file.
 
