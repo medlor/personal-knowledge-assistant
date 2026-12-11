@@ -137,3 +137,8 @@ uv run --no-project --with pytest --with pyyaml --with beautifulsoup4 --with pil
 Read [`concept/design.md`](concept/design.md) and [`AGENTS.md`](AGENTS.md) first.
 Structural changes (a new concept type, metadata key, tool or service) need an ADR in
 `concept/adr/` and an update to the design.
+
+## License
+
+[MIT](LICENSE). The license covers the solution stack in this repo, not the content
+you put in `raw/` or the knowledge graph built from it.
