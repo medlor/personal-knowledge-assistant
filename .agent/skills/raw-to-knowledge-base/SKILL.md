@@ -116,7 +116,17 @@ The extractors wrote 5–8 probe questions with answers to `evals/probes/<slug>.
    `kb.py eval-search` and note `recall_at_k` in the log entry
    (e.g. `probes 7/8 covered, search recall@5 0.94`).
 
-## 6. Notify
+## 6. Render the HTML site
+
+```bash
+uv run .agent/skills/knowledge-to-html/scripts/build_site.py
+```
+
+It rebuilds `site/` from the final concepts (knowledge-to-html skill,
+[ADR-0013](../../../concept/adr/0013-static-html-site-with-browser-bm25.md)). If it
+fails, report it; the ingest is still done.
+
+## 7. Notify
 
 Once `validate` has no errors, run the `summary-to-telegram` skill:
 
@@ -127,10 +137,10 @@ uv run .agent/skills/summary-to-telegram/scripts/send_summaries.py
 It sends every Source not sent before. If it fails (for example no `.env`), report
 the failure. The ingest is still done, and the Sources are sent on the next run.
 
-## 7. Report
+## 8. Report
 
 Report the sources ingested, the concepts created and updated, the validation result,
-the probe result (covered/fixed per source, search recall), the Telegram result, and
+the probe result (covered/fixed per source, search recall), whether the site was rebuilt, the Telegram result, and
 anything skipped or failed.
 
 **Backfill probes** for sources ingested before probes existed: give one subagent per

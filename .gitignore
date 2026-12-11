@@ -3,6 +3,9 @@
 /raw/
 /knowledge/
 /evals/
+# Static HTML site rendered from knowledge/ (see concept/adr/0013)
+/site/
+/.site.tmp/
 
 # Telegram secrets and sent state (see concept/adr/0005); .env.sample is the template
 /.env

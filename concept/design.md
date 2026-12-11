@@ -45,6 +45,8 @@ flowchart LR
   RAW -- raw-to-knowledge-base skill --> KG
   KG -- read by --> A[Agents / human Q&A]
   KG -- summary-to-telegram skill<br/>new Sources only --> TG[Telegram group]
+  KG -- knowledge-to-html skill --> SITE[(site/ - gitignored<br/>static HTML + BM25 search)]
+  SITE -- file:// in a browser --> H[Human reader]
 ```
 
 ## Component view
@@ -60,6 +62,7 @@ flowchart LR
 | Extraction guide | `…/raw-to-knowledge-base/references/extraction-guide.md` | The contract and templates for an extraction subagent, including its probe questions. |
 | Probes | `evals/probes/<source slug>.json` | 5–8 questions + answers per Source, checked after each ingest ([ADR-0011](adr/0011-probe-questions-for-dropped-facts.md)). |
 | `summary-to-telegram` skill | `.agent/skills/summary-to-telegram/` | Sends the header and Summary of each not-yet-sent Source concept, stripped of graph references, to a Telegram group; on request (`--details`) it also attaches a standalone HTML page with the Key points ([ADR-0005](adr/0005-summary-to-telegram.md), [ADR-0009](adr/0009-short-telegram-message-and-html-details.md)). |
+| `knowledge-to-html` skill | `.agent/skills/knowledge-to-html/` | `knowledge/` → `site/`: static HTML opened from the filesystem (no server) with backlinks, footnotes linked to their Sources, and in-page BM25 search ranked like `kb.py search` from FTS5 postings precomputed at build time ([ADR-0013](adr/0013-static-html-site-with-browser-bm25.md)). |
 | Knowledge graph | `knowledge/` | The OKF bundle (bundle root = `knowledge/`). |
 
 Skills live in `.agent/skills/`. `.claude/skills` is a symlink to it, so Claude Code
@@ -116,7 +119,8 @@ See [ADR-0003](adr/0003-ingest-state-and-concurrency.md).
 5. Probe check: a grader subagent answers each new source's probe questions from the
    concepts only; the orchestrator adds the facts it missed, then `kb.py eval-search`
    ([ADR-0011](adr/0011-probe-questions-for-dropped-facts.md)).
-6. `summary-to-telegram` sends every Source not yet listed in the gitignored
+6. `knowledge-to-html` rebuilds `site/` ([ADR-0013](adr/0013-static-html-site-with-browser-bm25.md)).
+7. `summary-to-telegram` sends every Source not yet listed in the gitignored
    `.telegram-sent.json` (once per Source; changes are not resent). A send failure
    doesn't fail the ingest ([ADR-0005](adr/0005-summary-to-telegram.md)).
 
@@ -126,12 +130,14 @@ See [ADR-0003](adr/0003-ingest-state-and-concurrency.md).
 |---|---|
 | `.env` | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (template: `.env.sample`). Environment variables override it. |
 | `.telegram-sent.json` | Slugs of Source concepts already sent to Telegram. |
+| `site/` | The rendered HTML site; derived. Each build writes only the changed files and removes stale ones. |
 
 ## Known limitations / deliberately deferred
 
 - `raw/`, `knowledge/` and `evals/` are not versioned, so they need a backup outside
   git, and a fresh clone starts empty. See ADR-0001 and ADR-0012.
-- No persistent search index and no embeddings. BM25 misses paraphrases without
+- No persistent search index and no embeddings (the site's `search-index.js` is a
+  build output, not a service). BM25 misses paraphrases without
   shared words; add an embedding ranker next to it only if `eval-search` shows it matters.
 - No human verification workflow (`verified`), and no `stale_after`.
 - Telegram is outbound only. Asking the bot questions needs a long-running process

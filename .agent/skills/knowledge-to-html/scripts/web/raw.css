@@ -1,0 +1,8 @@
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1f2328;--mute:#6a6f76;--acc:#0f6e6e;--line:#e4e1da}
+@media (prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#e6e3dd;--mute:#9a9ea5;--acc:#5cc8c8;--line:#2c3035}}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.65 Charter,"Bitstream Charter","Sitka Text",Cambria,Georgia,serif}
+.raw{max-width:44rem;margin:0 auto;padding:2rem 1.25rem 4rem}
+.rawmeta{font:13px -apple-system,"Segoe UI",Roboto,Arial,"Liberation Sans",sans-serif;color:var(--mute);border-bottom:1px solid var(--line);padding-bottom:.6rem}
+a{color:var(--acc)}h1{line-height:1.2}
+p[id^="t-"]:target{background:color-mix(in srgb,var(--acc) 14%,transparent);border-radius:4px}
+p>a:first-child{font:600 12px ui-monospace,monospace;text-decoration:none;margin-right:.4em}
