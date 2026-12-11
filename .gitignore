@@ -1,0 +1,13 @@
+# Personal knowledge base data stays local; the repo ships only the solution stack
+# (see concept/adr/0012). Back these up outside git.
+/raw/
+/knowledge/
+/evals/
+
+# Telegram secrets and sent state (see concept/adr/0005); .env.sample is the template
+/.env
+/.telegram-sent.json
+
+__pycache__/
+.pytest_cache/
+*.swp

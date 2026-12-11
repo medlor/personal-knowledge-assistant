@@ -1,0 +1,17 @@
+{
+  "model": "opus",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --quiet \"$CLAUDE_PROJECT_DIR\"/.agent/skills/raw-to-knowledge-base/scripts/kb.py search --hook 2>/dev/null || true",
+            "timeout": 20,
+            "statusMessage": "Searching the knowledge base"
+          }
+        ]
+      }
+    ]
+  }
+}
