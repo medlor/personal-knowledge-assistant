@@ -88,18 +88,28 @@ channel: Chan
 """
 
 
-@pytest.fixture
-def repo(tmp_path, monkeypatch):
-    monkeypatch.setattr(kb, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(kb, "RAW_DIR", tmp_path / "raw")
-    monkeypatch.setattr(kb, "KB_DIR", tmp_path / "knowledge")
-    for rel, text in CONCEPTS.items():
-        p = tmp_path / "knowledge" / rel
+def make_domain(root, name, concepts=CONCEPTS):
+    d = root / "domains" / name
+    (d / "raw").mkdir(parents=True)
+    (d / "domain.md").write_text(f"---\ntitle: {name.upper()}\n---\n", encoding="utf-8")
+    for rel, text in concepts.items():
+        p = d / "knowledge" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
-    (tmp_path / "raw").mkdir()
-    (tmp_path / "raw" / "talk.md").write_text(RAW, encoding="utf-8")
-    return tmp_path
+    (d / "raw" / "talk.md").write_text(RAW, encoding="utf-8")
+    return d
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """The directory of domain "ai" in a scratch repo."""
+    monkeypatch.setattr(kb, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(kb.kb_domains, "DOMAINS_DIR", tmp_path / "domains")
+    for name in ("DOMAIN", "RAW_DIR", "KB_DIR", "STAGING_DIR", "EVALS_DIR", "TYPES"):
+        monkeypatch.setattr(kb, name, getattr(kb, name))  # restore after use_domain()
+    d = make_domain(tmp_path, "ai")
+    kb.use_domain("ai")
+    return d
 
 
 def test_resolve_link():
@@ -202,8 +212,8 @@ def test_js_ranking_matches_kb_search(repo, tmp_path):
             f"require({json.dumps(str(assets / 'search-index.js'))});"
             f"require({json.dumps(str(assets / 'bm25.js'))});"
             "const r=KBSearch.search(process.argv[1],{limit:8,rawLimit:3});"
-            "console.log(JSON.stringify([...r.concepts.map(x=>'knowledge/'+x.doc.id+'.md'),"
-            "...r.raw.map(x=>'raw/'+x.doc.id)]))", q)
+            "console.log(JSON.stringify([...r.concepts.map(x=>'domains/ai/knowledge/'+x.doc.id+'.md'),"
+            "...r.raw.map(x=>'domains/ai/raw/'+x.doc.id)]))", q)
         assert json.loads(out) == want, q
 
 
@@ -224,3 +234,16 @@ def test_build_is_differential(repo):
     third = build_site.build(site)
     assert not (site / "people").exists()
     assert third["removed"] >= 2 and third["unchanged"] > 0
+
+
+def test_sites_per_domain_link_to_each_other(repo, capsys):
+    root = repo.parents[1]
+    make_domain(root, "games", {"topics/chess.md": "---\ntype: Topic\ntitle: Chess\n---\nMate.\n"})
+    make_domain(root, "empty", {})
+    assert build_site.main([]) == 0
+    assert set(json.loads(capsys.readouterr().out)) == {"ai", "games"}  # empty: no site
+    page = (repo / "site/topics/prompt-caching.html").read_text()
+    assert '<a href="../../../games/site/index.html">GAMES</a>' in page and "EMPTY" not in page
+    assert (repo / "site/topics/../../../games/site/index.html").resolve().exists()
+    index = (root / "domains/games/site/assets/search-index.js").read_text()
+    assert "chess" in index and "topics/prompt-caching" not in index  # own domain only

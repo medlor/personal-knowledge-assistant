@@ -9,10 +9,10 @@
 """Transcribe a YouTube video into a raw Markdown file with YAML metadata.
 
 Usage:
-    uv run yt_transcribe.py <url_or_id> [--out DIR] [--lang en] [--force]
+    uv run yt_transcribe.py <url_or_id> [--domain NAME | --out DIR] [--lang en] [--force]
 
 Output: <out>/<upload-date>-<channel>-<title>--<video_id>.md
-Default <out> is <repo>/raw. If a file for the video id already exists it is
+Default <out> is domains/<domain>/raw. If a file for the video id already exists it is
 reused (cache hit) unless --force is given.
 
 Adapted from web-container/container/yt-transcriber/data/src/app/transcriber.py.
@@ -33,9 +33,10 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "raw-to-knowledge-base" / "scripts"))
+import kb_domains  # noqa: E402
+
 TOOL_VERSION = "yt-transcribe/0.2.0"
-REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_OUT = REPO_ROOT / "raw"
 PARAGRAPH_SECONDS = 30.0
 
 
@@ -252,7 +253,7 @@ def find_cached(video_id: str, out_dir: Path) -> Path | None:
     return matches[0] if matches else None
 
 
-def transcribe(video_id: str, out_dir: Path = DEFAULT_OUT, lang: str = "en",
+def transcribe(video_id: str, out_dir: Path, lang: str = "en",
                force: bool = False) -> tuple[Path, bool]:
     """Full pipeline. Returns (markdown_path, was_cached)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -273,13 +274,15 @@ def transcribe(video_id: str, out_dir: Path = DEFAULT_OUT, lang: str = "en",
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("video", help="YouTube URL or 11-char video id")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"default: {DEFAULT_OUT}")
+    ap.add_argument("--domain", help="save into domains/<domain>/raw/ (required if there are several)")
+    ap.add_argument("--out", type=Path, help="save here instead")
     ap.add_argument("--lang", default="en", help="preferred transcript language (default: en)")
     ap.add_argument("--force", action="store_true", help="re-download even if cached")
     args = ap.parse_args(argv)
     try:
         video_id = parse_video_id(args.video)
-        path, cached = transcribe(video_id, args.out, args.lang, args.force)
+        out = args.out or kb_domains.path(kb_domains.pick(args.domain), "raw")
+        path, cached = transcribe(video_id, out, args.lang, args.force)
     except Exception as exc:  # noqa: BLE001
         print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))
         return 1

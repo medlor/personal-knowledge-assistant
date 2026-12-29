@@ -12,15 +12,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import kb  # noqa: E402
 
 
+def make_domain(root, name, front=None):
+    d = root / "domains" / name
+    (d / "raw").mkdir(parents=True)
+    (d / "domain.md").write_text(f"---\n{front or f'title: {name}'}\n---\n", encoding="utf-8")
+    return d
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
+    """The directory of domain "ai" in a scratch repo."""
     monkeypatch.setattr(kb, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(kb, "RAW_DIR", tmp_path / "raw")
-    monkeypatch.setattr(kb, "KB_DIR", tmp_path / "knowledge")
-    monkeypatch.setattr(kb, "STAGING_DIR", tmp_path / "knowledge" / ".staging")
-    (tmp_path / "raw").mkdir()
-    (tmp_path / "knowledge" / "sources").mkdir(parents=True)
-    return tmp_path
+    monkeypatch.setattr(kb.kb_domains, "DOMAINS_DIR", tmp_path / "domains")
+    for name in ("DOMAIN", "RAW_DIR", "KB_DIR", "STAGING_DIR", "EVALS_DIR", "TYPES"):
+        monkeypatch.setattr(kb, name, getattr(kb, name))  # restore after use_domain()
+    d = make_domain(tmp_path, "ai")
+    (d / "knowledge" / "sources").mkdir(parents=True)
+    kb.use_domain("ai")
+    return d
 
 
 def write_source(repo, raw_name, digest, slug="src-a"):
@@ -41,13 +50,13 @@ def test_status_new_changed_ingested(repo):
     write_source(repo, "b.md", "stale", "b")
     write_source(repo, "gone.md", "x", "gone")
     st = kb.compute_status()
-    assert [e["file"] for e in st["new"]] == ["raw/c.pdf"]
-    assert st["new"][0]["metadata"] == "raw/c.pdf.json"
-    assert [e["file"] for e in st["changed"]] == ["raw/b.md"]
-    assert [e["file"] for e in st["ingested"]] == ["raw/a.md"]
-    assert [e["file"] for e in st["missing_raw"]] == ["raw/gone.md"]
+    assert [e["file"] for e in st["new"]] == ["domains/ai/raw/c.pdf"]
+    assert st["new"][0]["metadata"] == "domains/ai/raw/c.pdf.json"
+    assert [e["file"] for e in st["changed"]] == ["domains/ai/raw/b.md"]
+    assert [e["file"] for e in st["ingested"]] == ["domains/ai/raw/a.md"]
+    assert [e["file"] for e in st["missing_raw"]] == ["domains/ai/raw/gone.md"]
     assert len(st["pending"]) == 2
-    assert st["new"][0]["source_concept"] == "knowledge/sources/c-pdf.md"
+    assert st["new"][0]["source_concept"] == "domains/ai/knowledge/sources/c-pdf.md"
     assert kb.source_slug("2026-01-01-x--AbC_123.md") == "2026-01-01-x-abc-123"
 
 
@@ -59,8 +68,8 @@ def test_apply_staging_moves_new_reports_conflicts(repo):
     (repo / "knowledge/people").mkdir()
     (repo / "knowledge/people/old-person.md").write_text("---\ntype: Person\n---\n")
     out = kb.apply_staging()
-    assert out["moved"] == ["knowledge/people/new-person.md"]
-    assert out["conflicts"][0]["target"] == "knowledge/people/old-person.md"
+    assert out["moved"] == ["domains/ai/knowledge/people/new-person.md"]
+    assert out["conflicts"][0]["target"] == "domains/ai/knowledge/people/old-person.md"
     assert (repo / "knowledge/.staging/a/people/old-person.md").exists()
 
 
@@ -112,7 +121,7 @@ def test_apply_staging_merges_contribution_from_new_source(repo):
 
     out = kb.apply_staging()
     assert out["conflicts"] == []
-    assert out["merged"] == [{"target": "knowledge/tools/thing.md", "sources_added": ["src-b"],
+    assert out["merged"] == [{"target": "domains/ai/knowledge/tools/thing.md", "sources_added": ["src-b"],
                               "staged_description": "New view: with a colon"}]
     assert not (repo / "knowledge/.staging").exists()
 
@@ -138,7 +147,7 @@ def test_apply_staging_leaves_reingested_source_as_conflict(repo):
     (stage / "thing.md").write_text(STAGED_TOOL.replace("src-b", "src-a"))
     out = kb.apply_staging()
     assert out["merged"] == []
-    assert out["conflicts"][0]["target"] == "knowledge/tools/thing.md"
+    assert out["conflicts"][0]["target"] == "domains/ai/knowledge/tools/thing.md"
     assert (repo / "knowledge/tools/thing.md").read_text() == EXISTING_TOOL
 
 
@@ -235,9 +244,9 @@ def test_status_ignores_assets_dir_and_sidecar(repo):
     (repo / "raw/p.assets").mkdir()
     (repo / "raw/p.assets/abc.png").write_bytes(b"png")
     st = kb.compute_status()
-    assert [e["file"] for e in st["new"]] == ["raw/p.html"]
-    assert st["new"][0]["metadata"] == "raw/p.html.json"
-    assert st["new"][0]["source_concept"] == "knowledge/sources/p-html.md"
+    assert [e["file"] for e in st["new"]] == ["domains/ai/raw/p.html"]
+    assert st["new"][0]["metadata"] == "domains/ai/raw/p.html.json"
+    assert st["new"][0]["source_concept"] == "domains/ai/knowledge/sources/p-html.md"
 
 
 def _png(path, w, h):
@@ -265,8 +274,8 @@ def test_text_selects_images_to_view(repo, monkeypatch):
         ' "assets": [{"file": "p.assets/og.png", "url": "https://x.test/og.png"}]}', encoding="utf-8")
     text = kb.raw_text(repo / "raw/p.html")
     assert "og.png" not in text and "logo.png" not in text
-    assert '[Image: raw/p.assets/big.png | alt: "Arch diagram"]' in text
-    assert "[Image: raw/p.assets/mid.png]" in text
+    assert '[Image: domains/ai/raw/p.assets/big.png | alt: "Arch diagram"]' in text
+    assert "[Image: domains/ai/raw/p.assets/mid.png]" in text
     assert '[Image not viewed (limit 2 per source) | alt: "Small"]' in text
     assert text.index("Small") < text.index("big.png")  # document order kept
 
@@ -283,8 +292,7 @@ def write_concept(repo, rel, title, desc, body, sources="[{id: s, resource: /sou
 
 
 @pytest.fixture
-def corpus(repo, monkeypatch):
-    monkeypatch.setattr(kb, "EVALS_DIR", repo / "evals" / "probes")
+def corpus(repo):
     write_concept(repo, "practices/review-by-risk.md", "Review by risk",
                   "Route human review by risk.", "Classify each change as high or low risk.")
     write_concept(repo, "practices/tiny-mention.md", "Unrelated practice",
@@ -306,21 +314,21 @@ def test_query_terms_drop_stopwords_and_dupes():
 
 def test_search_ranks_title_and_description_matches_first(corpus):
     hits = kb.search("which changes need human review?", include_raw=False)
-    assert hits[0]["path"] == "knowledge/practices/review-by-risk.md"
+    assert hits[0]["path"] == "domains/ai/knowledge/practices/review-by-risk.md"
     assert set(hits[0]["matched"]) == {"changes", "human", "review"}  # stemmed: change(s)
-    assert "knowledge/practices/tiny-mention.md" in [h["path"] for h in hits]
+    assert "domains/ai/knowledge/practices/tiny-mention.md" in [h["path"] for h in hits]
     assert all(h["kind"] == "concept" for h in hits)
 
 
 def test_search_stems_terms(corpus):
     hits = kb.search("failed tests", include_raw=False)
-    assert hits[0]["path"] == "knowledge/practices/tests.md"
+    assert hits[0]["path"] == "domains/ai/knowledge/practices/tests.md"
 
 
 def test_search_raw_chunks_report_file_lines(corpus):
     hits = kb.search("verification tokens percent")
     raw = [h for h in hits if h["kind"] == "raw"]
-    assert [h["path"] for h in raw] == ["raw/talk.md"]  # one hit per path, pdf skipped
+    assert [h["path"] for h in raw] == ["domains/ai/raw/talk.md"]  # one hit per path, pdf skipped
     a, b = (int(x) for x in raw[0]["loc"][1:].split("-"))
     text = (corpus / "raw/talk.md").read_text().split("\n")
     assert any("seventy percent" in line for line in text[a - 1:b])
@@ -369,3 +377,88 @@ def test_eval_search_recall_and_misses(corpus):
     assert out["probes"] == 3
     assert out["recall_at_k"] == round(2 / 3, 3)
     assert [m["q"] for m in out["misses"]] == ["Which colour is the logo?"]
+
+
+# --------------------------------------------------------------------------- domains
+
+
+GAMES = """title: Games
+description: Video games.
+types:
+  Game: {dir: games, description: A game.}"""
+
+
+def test_domain_types_and_separate_bundles(repo):
+    root = repo.parents[1]
+    games = make_domain(root, "games", GAMES)
+    write_concept(games, "games/chess.md", "Chess", "A board game.", "Mate.")
+    concept = games / "knowledge/games/chess.md"
+    concept.write_text(concept.read_text().replace("type: Practice", "type: Game"))
+    kb.use_domain("games")
+    kb.build_indexes()
+    index = (games / "knowledge/index.md").read_text()
+    assert "[Games](games/) - 1 `Game`" in index and "Personal knowledge graph: Games" in index
+    assert kb.validate()["ok"]
+    kb.use_domain("ai")  # the extra type is only valid in its own domain
+    assert "Game" not in kb.TYPES and kb.KB_DIR == repo / "knowledge"
+
+
+@pytest.mark.parametrize("types", [
+    "Topic: {dir: other}", "Game: {dir: topics}", "Game: {}", "game: {dir: games}", "Game: {dir: ../x}"])
+def test_invalid_domain_types_are_rejected(repo, types):
+    make_domain(repo.parents[1], "bad", "title: b\ntypes:\n  " + types)
+    with pytest.raises(kb.kb_domains.DomainError):
+        kb.use_domain("bad")
+
+
+def test_search_covers_all_domains_or_one(corpus):
+    games = make_domain(corpus.parents[1], "games")
+    write_concept(games, "practices/review-replays.md", "Review replays", "Learn from replays.",
+                  "Review each lost match.")
+    (games / "raw/patch.md").write_text("# Patch\nreview of balance changes\n")
+    assert {h["domain"] for h in kb.search("review")} == {"ai", "games"}
+    hits = kb.search("review", domains=["games"])
+    assert {h["path"] for h in hits} == {"domains/games/knowledge/practices/review-replays.md",
+                                         "domains/games/raw/patch.md"}
+    assert "games: practices/review-replays.md" in kb.hook_context(
+        {"prompt": "how to review replays?"})["systemMessage"]
+
+
+def test_cli_runs_all_domains_or_the_named_one(repo, capsys):
+    games = make_domain(repo.parents[1], "games")
+    (games / "raw/g.md").write_text("G")
+    assert kb.main(["status"]) == 0
+    out = json.loads(capsys.readouterr().out)["domains"]
+    assert set(out) == {"ai", "games"} and out["ai"]["pending"] == []
+    assert out["games"]["new"][0]["source_concept"] == "domains/games/knowledge/sources/g.md"
+    assert kb.main(["status", "--domain", "games"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["domains"]) == {"games"}
+    assert kb.main(["status", "--domain", "nope"]) == 1
+    assert "known: ai, games" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_validate_exit_code_reflects_any_domain(repo, capsys):
+    games = make_domain(repo.parents[1], "games")
+    write_concept(games, "topics/x.md", "X", "d", "[[wiki]]")
+    assert kb.main(["validate"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["domains"]["ai"]["ok"] and not out["domains"]["games"]["ok"]
+
+
+def test_add_domain(repo, capsys):
+    assert kb.main(["add-domain", "board-games", "--description", "Rules: all of them"]) == 0
+    capsys.readouterr()
+    assert (repo.parent / "board-games/raw").is_dir()
+    kb.use_domain("board-games")
+    assert kb.domain_config("board-games") == {
+        "title": "Board games", "description": "Rules: all of them", "types": {}}
+    assert kb.main(["add-domain", "board-games"]) == 1  # never overwritten
+    assert kb.main(["add-domain", "../evil"]) == 1
+
+
+def test_pick_needs_a_name_when_ambiguous(repo):
+    assert kb.kb_domains.pick(None) == "ai"
+    make_domain(repo.parents[1], "games")
+    assert kb.kb_domains.pick("games") == "games"
+    with pytest.raises(kb.kb_domains.DomainError):
+        kb.kb_domains.pick(None)

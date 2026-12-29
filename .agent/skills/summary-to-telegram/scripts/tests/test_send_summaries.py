@@ -42,8 +42,7 @@ x-pka-source: {{kind: youtube-transcript, channel: "Chan | Nel", published: "202
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
-    monkeypatch.setattr(ss, "SOURCES_DIR", tmp_path / "knowledge/sources")
-    monkeypatch.setattr(ss, "STATE_FILE", tmp_path / ".telegram-sent.json")
+    monkeypatch.setattr(ss.kb_domains, "DOMAINS_DIR", tmp_path / "domains")
     monkeypatch.setattr(ss, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(ss.time, "sleep", lambda s: None)
 
@@ -51,10 +50,16 @@ def repo(tmp_path, monkeypatch):
         raise AssertionError("tests must not reach the network")
 
     monkeypatch.setattr(ss.urllib.request, "urlopen", no_network)
-    (tmp_path / "knowledge/sources").mkdir(parents=True)
-    (tmp_path / "knowledge/sources/src-a.md").write_text(SOURCE, encoding="utf-8")
-    (tmp_path / "knowledge/sources/index.md").write_text("# Sources\n", encoding="utf-8")
-    return tmp_path
+    return add_domain(tmp_path, "ai")
+
+
+def add_domain(root, name):
+    d = root / "domains" / name
+    (d / "knowledge/sources").mkdir(parents=True)
+    (d / "domain.md").write_text("---\ntitle: x\n---\n")
+    (d / "knowledge/sources/src-a.md").write_text(SOURCE, encoding="utf-8")
+    (d / "knowledge/sources/index.md").write_text("# Sources\n", encoding="utf-8")
+    return d
 
 
 def rendered(repo) -> str:
@@ -131,7 +136,7 @@ def test_load_env_and_override(repo, monkeypatch):
 
 
 def test_send_once_and_state(repo, monkeypatch, capsys):
-    (repo / ".env").write_text("TELEGRAM_BOT_TOKEN=1:abc\nTELEGRAM_CHAT_ID=-5\n")
+    ss.ENV_FILE.write_text("TELEGRAM_BOT_TOKEN=1:abc\nTELEGRAM_CHAT_ID=-5\n")
     calls = []
     monkeypatch.setattr(ss, "send_message", lambda t, c, text, preview: calls.append(preview))
     monkeypatch.setattr(ss, "send_document", lambda *a, **k: pytest.fail("no document by default"))
@@ -144,7 +149,7 @@ def test_send_once_and_state(repo, monkeypatch, capsys):
 
 
 def test_details_sends_message_then_document_reply(repo, monkeypatch, capsys):
-    (repo / ".env").write_text("TELEGRAM_BOT_TOKEN=1:abc\nTELEGRAM_CHAT_ID=-5\n")
+    ss.ENV_FILE.write_text("TELEGRAM_BOT_TOKEN=1:abc\nTELEGRAM_CHAT_ID=-5\n")
     calls = []
     monkeypatch.setattr(ss, "send_message", lambda t, c, text, preview: calls.append("msg") or 42)
     monkeypatch.setattr(ss, "send_document",
@@ -156,28 +161,28 @@ def test_details_sends_message_then_document_reply(repo, monkeypatch, capsys):
 
 def test_dry_run_details_includes_document(repo, capsys):
     assert ss.main(["--dry-run", "--details"]) == 0
-    doc = json.loads(capsys.readouterr().out)["documents"]["src-a"]
+    doc = json.loads(capsys.readouterr().out)["documents"]["ai/src-a"]
     assert doc["filename"] == "a-b-talk.html" and "Second point" in doc["html"]
 
 
 def test_failure_keeps_source_pending(repo, monkeypatch, capsys):
-    (repo / ".env").write_text("TELEGRAM_BOT_TOKEN=1:abc\nTELEGRAM_CHAT_ID=-5\n")
+    ss.ENV_FILE.write_text("TELEGRAM_BOT_TOKEN=1:abc\nTELEGRAM_CHAT_ID=-5\n")
 
     def boom(*a, **k):
         raise RuntimeError("Telegram: chat not found")
 
     monkeypatch.setattr(ss, "send_message", boom)
     assert ss.main([]) == 1
-    assert json.loads(capsys.readouterr().out)["failed"] == {"src-a": "Telegram: chat not found"}
+    assert json.loads(capsys.readouterr().out)["failed"] == {"ai/src-a": "Telegram: chat not found"}
     assert not (repo / ".telegram-sent.json").exists()
 
 
 def test_mark_sent_and_dry_run(repo, capsys):
     assert ss.main(["--dry-run"]) == 0
-    assert "src-a" in json.loads(capsys.readouterr().out)["messages"]
+    assert "ai/src-a" in json.loads(capsys.readouterr().out)["messages"]
     assert not (repo / ".telegram-sent.json").exists()
     assert ss.main(["--mark-sent"]) == 0
-    assert ss.load_state() == ["src-a"]
+    assert ss.load_state("ai") == ["src-a"]
 
 
 def test_missing_config_fails(repo, monkeypatch, capsys):
@@ -196,3 +201,17 @@ def test_web_page_header_and_section_links_stripped():
     assert out.startswith("<b>Post</b>\nJane · X Blog · 2026-12-08\n")
     assert "Reverts fell by two thirds." in out and "Point" not in out
     assert "#outer-loop" not in out and "§" not in out
+
+
+def test_domains_have_separate_state_and_hashtags(repo, capsys):
+    games = add_domain(repo.parents[1], "board-games")
+    assert ss.main(["--mark-sent", "--domain", "ai"]) == 0
+    assert (repo / ".telegram-sent.json").exists() and not (games / ".telegram-sent.json").exists()
+    capsys.readouterr()
+    assert ss.main(["--dry-run"]) == 0
+    msgs = json.loads(capsys.readouterr().out)["messages"]
+    assert list(msgs) == ["board-games/src-a"]
+    assert "\n#board_games · Chan | Nel · 2026-12-05\n" in msgs["board-games/src-a"][0]
+    assert ss.main(["src-a", "--dry-run"]) == 1  # same slug in two domains
+    assert "pass --domain" in json.loads(capsys.readouterr().out)["error"]
+    assert ss.main(["src-a", "--dry-run", "--domain", "ai"]) == 0

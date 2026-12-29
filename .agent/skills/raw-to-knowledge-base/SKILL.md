@@ -1,7 +1,7 @@
 ---
 name: raw-to-knowledge-base
 description: >
-  Ingest everything in raw/ that is not yet (or no longer correctly) represented in
+  Ingest everything in the raw/ folder of each knowledge domain that is not yet (or no longer correctly) represented in
   the OKF knowledge graph in knowledge/. It finds pending raw files, starts one
   extraction subagent per file in parallel, merges shared concepts, then regenerates
   the indexes and validates the graph. Use it when the user asks to ingest, update,
@@ -15,6 +15,10 @@ Orchestrates `raw/` → `knowledge/`. The design and its rationale are in `conce
 (read `concept/design.md` if anything here is unclear). The deterministic steps use
 `scripts/kb.py`, and the extraction steps use subagents.
 
+Each domain in `domains/` is an independent knowledge base (ADR-0016). Paths below such as
+`knowledge/` are inside `domains/<domain>/`. The `kb.py` commands cover all domains and
+report under `domains.<name>`; add `--domain <name>` to limit them. Files of several domains
+can be extracted in parallel, but a concept never mixes or links domains.
 
 ## 1. Find pending inputs
 
@@ -29,6 +33,12 @@ Mention any `missing_raw` entries: they are concepts whose raw file is not prese
 on this machine. `raw/<name>.assets/` folders (web-page images) are not inputs and never
 show up here.
 
+**First ingest of a domain:** read the first sources before extracting, and derive the extra
+types and hints in `domain.md` from what they contain (agree on scope with the user if it
+still says TODO). With an empty graph, parallel extractors can't see each other's slugs: give
+all of them one list of shared slugs, and have them write those concepts as self-contained
+`## <aspect> (<speaker>, <channel>)` sections so that `apply-staging` can merge them.
+
 **Full rebuild:** only when the user asks explicitly. Delete everything in
 `knowledge/` except `log.md`. Every raw file then becomes `new`.
 
@@ -39,8 +49,9 @@ Always run subagents on Opus, never on Fable, whatever model the session uses.
 Give each one this prompt, with the placeholders filled from the status entry:
 
 > Follow `.agent/skills/raw-to-knowledge-base/references/extraction-guide.md` exactly.
+> domain: `<domain>` · domain definition: `domains/<domain>/domain.md`
 > raw file: `<file>` · metadata sidecar: `<metadata or "none">` · sha256: `<sha256>`
-> Source concept to write: `<source_concept>` · staging dir: `knowledge/.staging/<slug>/`
+> Source concept to write: `<source_concept>` · staging dir: `domains/<domain>/knowledge/.staging/<slug>/`
 > generator id: `raw-to-knowledge-base/<your model id>` · now: `<UTC timestamp>`
 > Reply with the list of files you wrote and a 3-line summary.
 
@@ -88,7 +99,7 @@ uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py index
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py validate
 ```
 
-Add an entry to the top of `knowledge/log.md` (OKF §9 format: date headings, newest
+Add an entry to the top of the domain's `knowledge/log.md` (OKF §9 format: date headings, newest
 first, e.g. `* **Ingest**: [Title](sources/<slug>.md) - N concepts created, M updated`).
 Fix every `errors` item from `validate` and re-run it. Fix warnings when it's cheap.
 
@@ -100,8 +111,8 @@ The extractors wrote 5–8 probe questions with answers to `evals/probes/<slug>.
 1. Start one grader subagent per source, all in parallel (Agent tool, `general-purpose`, `model: opus`),
    with **only the questions**, never the answers:
 
-   > Answer these questions using only `knowledge/`. Start each one with
-   > `uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py search --no-raw "<question>"`,
+   > Answer these questions using only `domains/<domain>/knowledge/`. Start each one with
+   > `uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py search --domain <domain> --no-raw "<question>"`,
    > then read the concepts and follow their links. Do not read `raw/` or `evals/`.
    > For each question reply with a one- or two-sentence answer and the concept paths
    > it came from, or `NOT FOUND`. Reply as a JSON list `[{"q", "answer", "paths"}]`.
@@ -122,7 +133,7 @@ The extractors wrote 5–8 probe questions with answers to `evals/probes/<slug>.
 uv run .agent/skills/knowledge-to-html/scripts/build_site.py
 ```
 
-It rebuilds `site/` from the final concepts (knowledge-to-html skill,
+It rebuilds the `site/` of every domain from the final concepts (knowledge-to-html skill,
 [ADR-0013](../../../concept/adr/0013-static-html-site-with-browser-bm25.md)). If it
 fails, report it; the ingest is still done.
 
@@ -139,7 +150,7 @@ the failure. The ingest is still done, and the Sources are sent on the next run.
 
 ## 8. Report
 
-Report the sources ingested, the concepts created and updated, the validation result,
+Per domain, report the sources ingested, the concepts created and updated, the validation result,
 the probe result (covered/fixed per source, search recall), whether the site was rebuilt, the Telegram result, and
 anything skipped or failed.
 

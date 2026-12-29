@@ -3,6 +3,9 @@
 You turn ONE raw file into OKF v0.3 concepts. You are one of several agents working
 in parallel, so the write rules below are strict.
 
+All `knowledge/`, `raw/` and `evals/` paths in this guide are inside your domain,
+`domains/<domain>/`. Ignore the other domains.
+
 ## Write rules
 
 - You MAY write: the Source concept path you were given, files under your staging
@@ -12,7 +15,8 @@ in parallel, so the write rules below are strict.
 
 ## Steps
 
-1. Read the raw file completely, and its `.json` sidecar if one is given (that holds the
+1. Read `domain.md`: the domain's scope, its extra types and its extraction hints. The hints
+   add to this guide. Then read the raw file completely, and its `.json` sidecar if one is given (that holds the
    metadata for binary and HTML files). **HTML pages** (from web-transcribe): don't read
    the HTML. Read the text view instead:
    `uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py text <raw file>`.
@@ -64,11 +68,11 @@ the raw source only.
 }
 ```
 
-`paths` lists the final bundle paths (not staging paths) of the concepts that state
+`source` and `paths` are relative to `domains/<domain>/`. `paths` lists the final bundle paths (not staging paths) of the concepts that state
 the answer, the Source concept included if it does. Leave it empty when no concept
 states it, which is a dropped fact; prefer adding the fact to a concept instead.
 
-## Types (fixed set, see concept/adr/0004)
+## Types (core set, see concept/adr/0004, plus the `types` of domain.md)
 
 | type | dir | what |
 |---|---|---|
@@ -78,6 +82,9 @@ states it, which is a dropped fact; prefer adding the fact to a concept instead.
 | `Tool` | `tools/` | A software product, model, library or service. |
 | `Topic` | `topics/` | A subject or idea (e.g. "AI verification"). |
 | `Practice` | `practices/` | An actionable rule, guideline, method or how-to. |
+
+A type from `domain.md` goes into its `dir`. Prefer it over a core type when both fit.
+Use no other types.
 
 Only create concepts that carry real information. Skip passing mentions, sponsors and
 self-promotion. 3–12 atomic concepts per source is typical.

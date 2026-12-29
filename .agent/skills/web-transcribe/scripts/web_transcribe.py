@@ -9,7 +9,7 @@
 """Save a web article as a standalone HTML page in raw/ (see concept/adr/0006).
 
 Usage:
-    uv run web_transcribe.py <url> [<url> ...] [--out DIR] [--force]
+    uv run web_transcribe.py <url> [<url> ...] [--domain NAME | --out DIR] [--force]
 
 Prints one JSON line per URL; exits 1 if any URL failed.
 
@@ -44,9 +44,10 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from bs4 import BeautifulSoup, UnicodeDammit
 from readability import Document
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "raw-to-knowledge-base" / "scripts"))
+import kb_domains  # noqa: E402
+
 TOOL_VERSION = "web-transcribe/0.1.0"
-REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_OUT = REPO_ROOT / "raw"
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 MIN_WORDS = 150
 TRACKING_PARAMS = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref", "ref_src", "igshid", "_hsenc", "_hsmi"}
@@ -389,7 +390,7 @@ def remove_page(html_path: Path) -> None:
     shutil.rmtree(html_path.with_suffix(".assets"), ignore_errors=True)
 
 
-def transcribe(url: str, out_dir: Path = DEFAULT_OUT, force: bool = False,
+def transcribe(url: str, out_dir: Path, force: bool = False,
                fetch_fn=fetch, now: datetime | None = None) -> tuple[Path, bool]:
     """Full pipeline. Returns (html_path, was_cached)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -452,13 +453,19 @@ def transcribe(url: str, out_dir: Path = DEFAULT_OUT, force: bool = False,
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("urls", nargs="+", metavar="url", help="http(s) URL(s) of the article(s)")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"default: {DEFAULT_OUT}")
+    ap.add_argument("--domain", help="save into domains/<domain>/raw/ (required if there are several)")
+    ap.add_argument("--out", type=Path, help="save here instead")
     ap.add_argument("--force", action="store_true", help="re-download even if cached")
     args = ap.parse_args(argv)
+    try:
+        out = args.out or kb_domains.path(kb_domains.pick(args.domain), "raw")
+    except kb_domains.DomainError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
     failed = False
     for url in args.urls:  # one JSON line per URL; a failure doesn't stop the rest
         try:
-            path, cached = transcribe(url, args.out, args.force)
+            path, cached = transcribe(url, out, args.force)
         except Exception as exc:  # noqa: BLE001
             print(json.dumps({"ok": False, "url": url, "error": f"{type(exc).__name__}: {exc}"}),
                   flush=True)

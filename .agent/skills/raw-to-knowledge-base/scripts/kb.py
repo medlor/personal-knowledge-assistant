@@ -2,9 +2,16 @@
 # requires-python = ">=3.12"
 # dependencies = ["pyyaml>=6", "beautifulsoup4>=4.12", "pillow>=10"]
 # ///
-"""Deterministic helpers for the knowledge graph (OKF v0.3 bundle in knowledge/).
+"""Deterministic helpers for the knowledge graphs (one OKF v0.3 bundle per domain, in
+domains/<domain>/knowledge/; see ADR-0016).
+
+status, apply-staging, index, validate and eval-search run on every domain and print
+{"ok": ..., "domains": {<domain>: result}}; `--domain <name>` limits them to one. search
+covers all domains unless given --domain.
 
 Subcommands (all print JSON or plain text, exit 1 on failure):
+    domains            List the domains with title and description.
+    add-domain <name>  Create domains/<name>/ with a domain.md to fill in.
     status             Which raw/ inputs are new / changed / ingested (derived from the graph).
     apply-staging      Move staged new concepts into the bundle, merge additions from new
                        sources into existing ones, report the rest as conflicts.
@@ -17,7 +24,8 @@ Subcommands (all print JSON or plain text, exit 1 on failure):
     search <query>     BM25-ranked paths for a question: top -n concepts, then top -r raw
                        files (best chunk). --no-raw; --json; --hook: Claude Code prompt hook.
                        Raw hits carry L<a>-<b>: lines of the file (of `kb.py text` for HTML).
-    eval-search        Recall@k / MRR of `search` over the probe questions in evals/probes/.
+    eval-search        Recall@k / MRR of `search` over the probe questions in evals/probes/
+                       of each domain (searching all domains, like a real question).
 
 Run: uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py <subcommand>
 """
@@ -34,15 +42,19 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-RAW_DIR = REPO_ROOT / "raw"
-KB_DIR = REPO_ROOT / "knowledge"
-STAGING_DIR = KB_DIR / ".staging"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kb_domains  # noqa: E402
+
+REPO_ROOT = kb_domains.REPO_ROOT
+# The current domain's directories and types; set by use_domain().
+DOMAIN = ""
+RAW_DIR = KB_DIR = STAGING_DIR = EVALS_DIR = Path("/nonexistent")
 OKF_VERSION = "0.3"
 EXT_RAW = "x-pka-raw"  # extension key on Source concepts: {file, sha256}
 
-# type -> directory. Changing this set requires an ADR (concept/adr/).
-TYPES: dict[str, str] = {
+# type -> directory. Changing this set requires an ADR (concept/adr/). A domain adds its
+# own types in domain.md (ADR-0016).
+CORE_TYPES: dict[str, str] = {
     "Source": "sources",
     "Person": "people",
     "Organization": "organizations",
@@ -50,14 +62,7 @@ TYPES: dict[str, str] = {
     "Topic": "topics",
     "Practice": "practices",
 }
-DIR_TITLES = {
-    "sources": "Sources",
-    "people": "People",
-    "organizations": "Organizations",
-    "tools": "Tools",
-    "topics": "Topics",
-    "practices": "Practices",
-}
+TYPES: dict[str, str] = dict(CORE_TYPES)
 RESERVED = {"index.md", "log.md"}
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
@@ -96,11 +101,12 @@ def read_concept(path: Path) -> tuple[dict | None, str, str | None]:
     return split_frontmatter(path.read_text(encoding="utf-8"))
 
 
-def raw_units() -> list[Path]:
+def raw_units(raw_dir: Path | None = None) -> list[Path]:
     """Ingestable inputs in raw/: every non-hidden file except metadata sidecars (<file>.json)."""
-    if not RAW_DIR.is_dir():
+    raw_dir = raw_dir or RAW_DIR
+    if not raw_dir.is_dir():
         return []
-    files = [p for p in RAW_DIR.iterdir() if p.is_file() and not p.name.startswith(".")]
+    files = [p for p in raw_dir.iterdir() if p.is_file() and not p.name.startswith(".")]
     names = {p.name for p in files}
     return sorted(
         p for p in files
@@ -114,14 +120,84 @@ def source_slug(raw_name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")
 
 
-def bundle_concepts() -> list[Path]:
+def bundle_concepts(kb_dir: Path | None = None) -> list[Path]:
+    kb_dir = kb_dir or KB_DIR
     out = []
-    for p in sorted(KB_DIR.rglob("*.md")):
-        rel = p.relative_to(KB_DIR)
+    for p in sorted(kb_dir.rglob("*.md")):
+        rel = p.relative_to(kb_dir)
         if any(part.startswith(".") for part in rel.parts):
             continue
         out.append(p)
     return out
+
+
+# --------------------------------------------------------------------------- domains
+
+
+def dir_title(directory: str) -> str:
+    return directory.replace("-", " ").capitalize()
+
+
+def domain_config(name: str) -> dict:
+    """Frontmatter of domain.md: title, description, types {Type: {dir, description}}."""
+    fm, _, e = split_frontmatter(kb_domains.path(name, "domain.md").read_text(encoding="utf-8"))
+    if e or fm is None:
+        raise kb_domains.DomainError(f"domains/{name}/domain.md: {e or 'no frontmatter'}")
+    return fm
+
+
+def domain_types(name: str) -> dict[str, str]:
+    """Core types plus the domain's own ones, type -> directory."""
+    types = dict(CORE_TYPES)
+    extra = domain_config(name).get("types") or {}
+    if not isinstance(extra, dict):
+        raise kb_domains.DomainError(f"domains/{name}/domain.md: `types` must be a mapping")
+    for t, spec in extra.items():
+        d = spec.get("dir") if isinstance(spec, dict) else None
+        if not re.match(r"^[A-Z][A-Za-z]*$", str(t)) or not d or not SLUG_RE.match(str(d)):
+            raise kb_domains.DomainError(f"domains/{name}/domain.md: type {t!r} needs a "
+                                         "CamelCase name and a kebab-case `dir`")
+        if t in types or d in types.values():
+            raise kb_domains.DomainError(f"domains/{name}/domain.md: type {t!r} or its dir "
+                                         f"{d!r} is already taken")
+        types[t] = d
+    return types
+
+
+def use_domain(name: str) -> None:
+    """Point the directory and type globals at one domain."""
+    global DOMAIN, RAW_DIR, KB_DIR, STAGING_DIR, EVALS_DIR, TYPES
+    types = domain_types(kb_domains.check(name))
+    DOMAIN, TYPES = name, types
+    RAW_DIR = kb_domains.path(name, "raw")
+    KB_DIR = kb_domains.path(name, "knowledge")
+    STAGING_DIR = KB_DIR / ".staging"
+    EVALS_DIR = kb_domains.path(name, "evals", "probes")
+
+
+def list_domains() -> list[dict]:
+    out = []
+    for n in kb_domains.names():
+        cfg = domain_config(n)
+        out.append({"name": n, "title": str(cfg.get("title") or n),
+                    "description": str(cfg.get("description") or ""),
+                    "extra_types": sorted(set(domain_types(n)) - set(CORE_TYPES))})
+    return out
+
+
+def add_domain(name: str, title: str | None, description: str | None) -> dict:
+    if not kb_domains.NAME_RE.match(name):
+        raise kb_domains.DomainError(f"{name!r}: a domain name is a lowercase kebab-case slug")
+    target = kb_domains.path(name, "domain.md")
+    if target.exists():
+        raise kb_domains.DomainError(f"domain {name!r} already exists")
+    (target.parent / "raw").mkdir(parents=True, exist_ok=True)
+    head = yaml.safe_dump({"title": title or name.replace("-", " ").capitalize(),
+                           "description": description or "TODO: what belongs in this domain",
+                           "types": {}}, sort_keys=False, allow_unicode=True, width=10_000)
+    target.write_text(f"---\n{head}---\n\n# Extraction hints\n\n"
+                      "None yet.\n", encoding="utf-8")
+    return {"ok": True, "created": str(target.relative_to(REPO_ROOT))}
 
 
 # --------------------------------------------------------------------------- status
@@ -147,7 +223,7 @@ def compute_status() -> dict:
         entry["sha256"] = sha256(unit)
         entry["source_concept"] = (
             known["concept"] if known
-            else f"knowledge/sources/{source_slug(unit.name)}.md"
+            else str((KB_DIR / "sources" / f"{source_slug(unit.name)}.md").relative_to(REPO_ROOT))
         )
         if not known:
             result["new"].append(entry)
@@ -158,7 +234,7 @@ def compute_status() -> dict:
             result["ingested"].append(entry)
     for name, known in ingested.items():
         if name not in seen:
-            result["missing_raw"].append({"file": f"raw/{name}", "concept": known["concept"]})
+            result["missing_raw"].append({"file": str((RAW_DIR / name).relative_to(REPO_ROOT)), "concept": known["concept"]})
     result["pending"] = result["new"] + result["changed"]
     return result
 
@@ -276,7 +352,7 @@ def merge_staged(staged: Path, target: Path) -> dict | None:
 
 
 def apply_staging() -> dict:
-    """Staging layout: knowledge/.staging/<raw-stem>/<type-dir>/<slug>.md.
+    """Staging layout (in the domain): knowledge/.staging/<raw-stem>/<type-dir>/<slug>.md.
 
     New targets are moved into the bundle. Contributions to existing targets from a
     source not yet cited there are merged automatically (sources and tags unioned,
@@ -328,12 +404,9 @@ def build_indexes() -> list[str]:
         root_fm, _, _ = read_concept(root_index)
         root_fm = root_fm or {}
     root_fm.setdefault("okf_version", OKF_VERSION)
-    root_fm.setdefault("title", "Personal knowledge graph")
-    root_fm.setdefault(
-        "description",
-        "Personal wiki extracted from raw sources (videos, documents, notes). "
-        "Use it for questions about anything the owner has ingested.",
-    )
+    cfg = domain_config(DOMAIN)
+    root_fm["title"] = f"Personal knowledge graph: {cfg.get('title') or DOMAIN}"
+    root_fm["description"] = str(cfg.get("description") or "")
     sections = []
     for type_name, d in TYPES.items():
         dir_path = KB_DIR / d
@@ -343,9 +416,9 @@ def build_indexes() -> list[str]:
             continue
         lines = [line for _, line in sorted(_entry_line(p, dir_path) for p in concepts)]
         (dir_path / "index.md").write_text(
-            f"# {DIR_TITLES[d]}\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+            f"# {dir_title(d)}\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
         written.append(str((dir_path / "index.md").relative_to(REPO_ROOT)))
-        sections.append(f"* [{DIR_TITLES[d]}]({d}/) - {len(concepts)} `{type_name}` concept(s)")
+        sections.append(f"* [{dir_title(d)}]({d}/) - {len(concepts)} `{type_name}` concept(s)")
     header = yaml.safe_dump(root_fm, sort_keys=False, allow_unicode=True, width=100)
     body = "# Knowledge graph\n\n" + ("\n".join(sections) if sections else "_Empty._") + "\n"
     if (KB_DIR / "log.md").exists():
@@ -398,9 +471,9 @@ def validate() -> dict:
             continue
         t = fm["type"]
         if t not in TYPES:
-            err(p, f"type {t!r} not in allowed set {sorted(TYPES)} (add via ADR)")
+            err(p, f"type {t!r} not in allowed set {sorted(TYPES)} (add it to domain.md)")
         elif p.parent != KB_DIR / TYPES[t]:
-            err(p, f"type {t!r} must live in knowledge/{TYPES[t]}/")
+            err(p, f"type {t!r} must live in {KB_DIR.relative_to(REPO_ROOT)}/{TYPES[t]}/")
         if not SLUG_RE.match(p.stem):
             err(p, "filename must be a lowercase kebab-case slug")
         for key in ("title", "description"):
@@ -436,7 +509,7 @@ def validate() -> dict:
             if not (isinstance(ext, dict) and ext.get("file") and ext.get("sha256")):
                 err(p, f"Source concept needs `{EXT_RAW}: {{file, sha256}}`")
             elif not (RAW_DIR / ext["file"]).exists():
-                warn(p, f"raw file raw/{ext['file']} not present locally")
+                warn(p, f"raw file {ext['file']} not present locally")
             if not fm.get("resource"):
                 warn(p, "Source concept should set `resource` (original URI)")
     return {"ok": not errors, "errors": errors, "warnings": warnings}
@@ -657,10 +730,18 @@ def _chunks(text: str, offset: int = 0) -> list[tuple[str, str, str]]:
     return out
 
 
-def search_documents(include_raw: bool = True) -> list[dict]:
-    """Searchable units: every concept (whole) and every text raw file (in chunks)."""
+def search_documents(include_raw: bool = True, domains: list[str] | None = None) -> list[dict]:
+    """Searchable units of the given domains (default: all): every concept (whole) and
+    every text raw file (in chunks)."""
     docs = []
-    for p in bundle_concepts():
+    for name in kb_domains.names() if domains is None else domains:
+        docs += [{**d, "domain": name} for d in _domain_documents(name, include_raw)]
+    return docs
+
+
+def _domain_documents(name: str, include_raw: bool) -> list[dict]:
+    docs = []
+    for p in bundle_concepts(kb_domains.path(name, "knowledge")):
         if p.name in RESERVED:
             continue
         fm, body, _ = read_concept(p)
@@ -670,7 +751,7 @@ def search_documents(include_raw: bool = True) -> list[dict]:
                      "description": str(fm.get("description") or ""), "body": body})
     if not include_raw:
         return docs
-    for unit in raw_units():
+    for unit in raw_units(kb_domains.path(name, "raw")):
         if unit.suffix.lower() not in TEXT_SUFFIXES:
             continue
         try:
@@ -699,8 +780,9 @@ def search_documents(include_raw: bool = True) -> list[dict]:
 
 
 def search(query: str, limit: int = 8, include_raw: bool = True,
-           raw_limit: int = 3) -> list[dict]:
-    """BM25-ranked paths for a natural-language query: the best `limit` concepts, then
+           raw_limit: int = 3, domains: list[str] | None = None) -> list[dict]:
+    """BM25-ranked paths for a natural-language query over the given domains (default:
+    all, in one index so their scores are comparable): the best `limit` concepts, then
     the best `raw_limit` raw files (one hit per path, its best chunk). Concepts and raw
     chunks are ranked separately because their scores are not comparable (whole short
     concepts vs. transcript windows), and concepts come first in the answer workflow.
@@ -712,25 +794,25 @@ def search(query: str, limit: int = 8, include_raw: bool = True,
         return []
     con = sqlite3.connect(":memory:")
     con.execute("CREATE VIRTUAL TABLE d USING fts5(title, description, body, path UNINDEXED,"
-                " kind UNINDEXED, loc UNINDEXED, tokenize='porter unicode61')")
-    con.executemany("INSERT INTO d VALUES (?, ?, ?, ?, ?, ?)",
-                    [(x["title"], x["description"], x["body"], x["path"], x["kind"], x["loc"])
-                     for x in search_documents(include_raw)])
+                " kind UNINDEXED, loc UNINDEXED, domain UNINDEXED, tokenize='porter unicode61')")
+    con.executemany("INSERT INTO d VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [(x["title"], x["description"], x["body"], x["path"], x["kind"], x["loc"],
+                      x["domain"]) for x in search_documents(include_raw, domains)])
     quoted = ['"' + t.replace('"', "") + '"' for t in terms]
     rows = con.execute(
-        "SELECT rowid, path, kind, loc, title, description, bm25(d, ?, ?, ?) AS s,"
+        "SELECT rowid, domain, path, kind, loc, title, description, bm25(d, ?, ?, ?) AS s,"
         " snippet(d, 2, '**', '**', ' … ', 16) FROM d WHERE d MATCH ? ORDER BY s",
         (*BM25_WEIGHTS, " OR ".join(quoted))).fetchall()
     quota = {"concept": limit, "raw": raw_limit if include_raw else 0}
     hits, seen = [], set()
-    for rowid, path, kind, loc, title, desc, score, snip in rows:
+    for rowid, domain, path, kind, loc, title, desc, score, snip in rows:
         if path in seen or quota[kind] <= 0:
             continue
         seen.add(path)
         quota[kind] -= 1
         matched = [t for t, q in zip(terms, quoted) if con.execute(
             "SELECT 1 FROM d WHERE d MATCH ? AND rowid = ?", (q, rowid)).fetchone()]
-        hits.append({"path": path, "kind": kind, "loc": loc, "title": title,
+        hits.append({"domain": domain, "path": path, "kind": kind, "loc": loc, "title": title,
                      "description": desc if kind == "concept" else "",
                      "section": desc if kind == "raw" else "",
                      "score": round(-score, 3), "matched": matched,
@@ -786,7 +868,7 @@ def hook_context(payload: dict) -> dict | None:
         "If the prompt is a question for the knowledge base, start from these hits and "
         "follow the answer workflow in AGENTS.md; otherwise ignore them.\n\n"
         + format_hits(prompt[:200], hits))
-    top = ", ".join(h["path"].removeprefix("knowledge/") for h in hits[:3])
+    top = ", ".join(h["path"].removeprefix("domains/").replace("/knowledge/", ": ", 1) for h in hits[:3])
     return {"systemMessage": f"kb search: {len(hits)} BM25 hit(s) - {top}",
             "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                    "additionalContext": context}}
@@ -794,21 +876,21 @@ def hook_context(payload: dict) -> dict | None:
 
 # --------------------------------------------------------------------------- eval-search
 
-EVALS_DIR = REPO_ROOT / "evals" / "probes"
-
 
 def eval_search(k: int = 5) -> dict:
-    """Retrieval check over the probe questions in evals/probes/*.json (ADR-0011).
+    """Retrieval check over the current domain's probe questions (ADR-0011). The search
+    covers all domains, as for a real question; probe paths are relative to the domain.
     A probe is found when one of its expected `paths` (or else its Source concept) is
     among the top k concept hits. Reports recall@k, MRR and the misses."""
     probes = []
+    base = kb_domains.path(DOMAIN).relative_to(REPO_ROOT).as_posix()
     for f in sorted(EVALS_DIR.glob("*.json")):
         data = json.loads(f.read_text(encoding="utf-8"))
         source = data.get("source", "")
         fallback = [source]
         for p in data.get("probes", []):
             probes.append({"file": f.name, "q": p["q"],
-                           "expect": p.get("paths") or fallback})
+                           "expect": [f"{base}/{e}" for e in p.get("paths") or fallback]})
     found, rr, misses = 0, 0.0, []
     for p in probes:
         ranked = [h["path"] for h in search(p["q"], limit=k, raw_limit=0)]
@@ -830,15 +912,20 @@ def eval_search(k: int = 5) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status")
-    sub.add_parser("apply-staging")
-    sub.add_parser("index")
-    sub.add_parser("validate")
+    dom = argparse.ArgumentParser(add_help=False)
+    dom.add_argument("--domain", help="only this domain (default: all)")
+    sub.add_parser("domains")
+    ad = sub.add_parser("add-domain")
+    ad.add_argument("name")
+    ad.add_argument("--title")
+    ad.add_argument("--description")
+    for name in ("status", "apply-staging", "index", "validate"):
+        sub.add_parser(name, parents=[dom])
     sp = sub.add_parser("sha256")
     sp.add_argument("file", type=Path)
     tp = sub.add_parser("text")
     tp.add_argument("file", type=Path)
-    sq = sub.add_parser("search")
+    sq = sub.add_parser("search", parents=[dom])
     sq.add_argument("query", nargs="*")
     sq.add_argument("-n", type=int, default=8, help="concept hits (default 8)")
     sq.add_argument("-r", type=int, default=3, help="raw-file hits (default 3)")
@@ -846,12 +933,28 @@ def main(argv: list[str] | None = None) -> int:
     sq.add_argument("--json", action="store_true")
     sq.add_argument("--hook", action="store_true",
                     help="Claude Code UserPromptSubmit hook: hook JSON on stdin")
-    ev = sub.add_parser("eval-search")
+    ev = sub.add_parser("eval-search", parents=[dom])
     ev.add_argument("-k", type=int, default=5)
     args = ap.parse_args(argv)
 
+    try:
+        return run(args)
+    except kb_domains.DomainError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+
+
+def run(args: argparse.Namespace) -> int:
     if args.cmd == "text":
         sys.stdout.write(raw_text(args.file))
+        return 0
+    if args.cmd == "sha256":
+        print(sha256(args.file))
+        return 0
+    if args.cmd in ("domains", "add-domain"):
+        out = ({"domains": list_domains()} if args.cmd == "domains"
+               else add_domain(args.name, args.title, args.description))
+        print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
     if args.cmd == "search":
         if args.hook:  # never fail or block the user's prompt
@@ -863,27 +966,22 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(out))
             return 0
         query = " ".join(args.query)
-        hits = search(query, limit=args.n, include_raw=not args.no_raw, raw_limit=args.r)
+        hits = search(query, limit=args.n, include_raw=not args.no_raw, raw_limit=args.r,
+                      domains=kb_domains.select(args.domain))
         sys.stdout.write(json.dumps(hits, indent=2) + "\n" if args.json
                          else format_hits(query, hits))
         return 0
-    if args.cmd == "eval-search":
-        print(json.dumps(eval_search(args.k), indent=2))
-        return 0
 
-    if args.cmd == "status":
-        out = compute_status()
-    elif args.cmd == "apply-staging":
-        out = apply_staging()
-    elif args.cmd == "index":
-        out = {"written": build_indexes()}
-    elif args.cmd == "validate":
-        out = validate()
-    else:
-        print(sha256(args.file))
-        return 0
-    print(json.dumps(out, indent=2))
-    return 0 if out.get("ok", True) else 1
+    action = {"status": compute_status, "apply-staging": apply_staging,
+              "index": lambda: {"written": build_indexes()}, "validate": validate,
+              "eval-search": lambda: eval_search(args.k)}[args.cmd]
+    results = {}
+    for name in kb_domains.select(args.domain):
+        use_domain(name)
+        results[name] = action()
+    ok = all(r.get("ok", True) for r in results.values())
+    print(json.dumps({"ok": ok, "domains": results}, indent=2))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

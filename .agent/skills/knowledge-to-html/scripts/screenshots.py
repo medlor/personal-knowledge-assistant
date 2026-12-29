@@ -4,13 +4,13 @@
 # ///
 """Capture the README screenshots of the HTML site (ADR-0014).
 
-Opens site/ from the filesystem in headless Chromium and writes PNGs to docs/images/:
+Opens a domain's site/ from the filesystem in headless Chromium and writes PNGs to docs/images/:
 a concept page (hero), the overview, the search dropdown and a Source page.
 
     uv run .agent/skills/knowledge-to-html/scripts/screenshots.py \
         [--concept practices/<slug>] [--source sources/<slug>] [--query "<words>"]
 
-Needs a built site/ and Playwright's Chromium once:
+Needs the built site of --domain (default: ai) and Playwright's Chromium once:
 `uv run --with playwright playwright install chromium-headless-shell`.
 The screenshots show your own knowledge base: only commit them if its sources are public.
 """
@@ -29,7 +29,7 @@ VIEWPORT = {"width": 1400, "height": 900}
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--site", type=Path, default=ROOT / "site")
+    ap.add_argument("--domain", default="ai")
     ap.add_argument("--out", type=Path, default=ROOT / "docs" / "images")
     ap.add_argument("--concept", default="practices/ask-for-html-instead-of-markdown",
                     help="concept page for the hero shot (path under site/, no .html)")
@@ -39,7 +39,7 @@ def main() -> int:
     ap.add_argument("--query", default="prompt caching cost", help="search shown in the dropdown")
     args = ap.parse_args()
 
-    site = args.site.resolve()
+    site = ROOT / "domains" / args.domain / "site"
     shots = {
         "site-concept.png": f"{args.concept}.html",
         "site-overview.png": "index.html",

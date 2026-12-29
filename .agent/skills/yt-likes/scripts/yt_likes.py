@@ -2,20 +2,21 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""List the videos added to a YouTube playlist (default: your likes) since a date.
+"""List the videos added to each domain's YouTube playlist since a date.
 
-Reads your playlist through the YouTube Data API v3 with OAuth (scope youtube.readonly,
+Reads your playlists through the YouTube Data API v3 with OAuth (scope youtube.readonly,
 Google's device flow, so no local web server is needed). See
-concept/adr/0015-youtube-likes-as-ingest-trigger.md.
+concept/adr/0015-youtube-likes-as-ingest-trigger.md and 0016-knowledge-domains.md.
 
 Usage (from the repo root):
-    uv run .agent/skills/yt-likes/scripts/yt_likes.py list
+    uv run .agent/skills/yt-likes/scripts/yt_likes.py list [--domain <name>]
     uv run .agent/skills/yt-likes/scripts/yt_likes.py auth --client-json <file>   # step 1
     uv run .agent/skills/yt-likes/scripts/yt_likes.py auth --device-code <code>   # step 2
-    uv run .agent/skills/yt-likes/scripts/yt_likes.py set [--playlist likes|<id>|<url>] [--since today|YYYY-MM-DD]
+    uv run .agent/skills/yt-likes/scripts/yt_likes.py set [--domain <name> --playlist likes|<id>|<url>] [--since today|YYYY-MM-DD]
 
 Config in <repo>/.env (written by `auth` and `set`; environment variables override it):
-YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN, YT_PLAYLIST, YT_SINCE.
+YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN, YT_SINCE and one YT_PLAYLIST_<DOMAIN> per domain
+(upper case, "-" as "_").
 
 Prints one JSON object. `list` answers {"ok": false, "need": "auth"|"playlist"|"since", ...}
 when something must be set up first. Exit code 1 on any failure.
@@ -35,10 +36,12 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-ENV_FILE = REPO_ROOT / ".env"
-RAW_DIR = REPO_ROOT / "raw"
-KEYS = ("YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN", "YT_PLAYLIST", "YT_SINCE")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "raw-to-knowledge-base" / "scripts"))
+import kb_domains  # noqa: E402
+
+ENV_FILE = kb_domains.REPO_ROOT / ".env"
+PLAYLIST_PREFIX = "YT_PLAYLIST_"
+KEYS = ("YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN", "YT_SINCE")
 SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 DEVICE_URL = "https://oauth2.googleapis.com/device/code"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -73,10 +76,14 @@ def load_env(path: Path | None = None) -> dict[str, str]:
                 continue
             key, _, value = line.partition("=")
             env[key.strip().removeprefix("export ").strip()] = value.strip().strip("'\"")
-    for key in KEYS:
-        if os.environ.get(key):
-            env[key] = os.environ[key]
+    for key, value in os.environ.items():
+        if value and (key in KEYS or key.startswith(PLAYLIST_PREFIX)):
+            env[key] = value
     return env
+
+
+def playlist_key(domain: str) -> str:
+    return PLAYLIST_PREFIX + domain.upper().replace("-", "_")
 
 
 def save_env(updates: dict[str, str], path: Path | None = None) -> None:
@@ -184,7 +191,7 @@ def parse_since(value: str, today: dt.date | None = None) -> str:
     return dt.date.fromisoformat(value.strip()).isoformat()
 
 
-def fetch_items(playlist: str, since: str, token: str) -> list[dict]:
+def fetch_items(playlist: str, since: str, token: str, raw_dir: Path) -> list[dict]:
     """Playlist entries added on or after `since` (YYYY-MM-DD), as the API orders them."""
     out, page = [], None
     for _ in range(MAX_PAGES):
@@ -209,7 +216,7 @@ def fetch_items(playlist: str, since: str, token: str) -> list[dict]:
                 "channel": sn["videoOwnerChannelTitle"],
                 "added_at": added,
                 "published_at": item["contentDetails"].get("videoPublishedAt", ""),
-                "in_raw": any(RAW_DIR.glob(f"*--{vid}.md")),
+                "in_raw": any(raw_dir.glob(f"*--{vid}.md")),
             })
         page = r.get("nextPageToken")
         # likes are newest first: once we see an older one, the rest is older too
@@ -218,7 +225,8 @@ def fetch_items(playlist: str, since: str, token: str) -> list[dict]:
     return out
 
 
-def cmd_list(env: dict) -> dict:
+def cmd_list(env: dict, domain: str | None = None) -> dict:
+    domains = kb_domains.select(domain)
     try:
         token = access_token(env)
     except KeyError as e:
@@ -228,16 +236,25 @@ def cmd_list(env: dict) -> dict:
                   "invalid_client": "client id/secret rejected",
                   "unauthorized_client": "client id/secret rejected"}.get(e.code, str(e))
         return {"ok": False, "need": "auth", "reason": reason, "hint": AUTH_HINT}
-    if not env.get("YT_PLAYLIST"):
-        return {"ok": False, "need": "playlist", "hint": "Ask which playlist to watch (default: likes), then run `set --playlist`."}
-    if not env.get("YT_SINCE"):
+    playlists = {d: parse_playlist(env[playlist_key(d)]) for d in domains if env.get(playlist_key(d))}
+    missing = [d for d in domains if d not in playlists]
+    if not playlists:
+        return {"ok": False, "need": "playlist", "domains": missing,
+                "hint": "Ask which playlist feeds which domain, then run `set --domain <name> --playlist`."}
+    since = env.get("YT_SINCE")
+    if not since:
         return {"ok": False, "need": "since", "hint": "Ask whether to start from today, then run `set --since`."}
-    playlist = parse_playlist(env["YT_PLAYLIST"])
-    try:
-        videos = fetch_items(playlist, env["YT_SINCE"], token)
-    except ApiError as e:
-        return {"ok": False, "error": f"playlist {playlist}: {e}"}
-    return {"ok": True, "playlist": playlist, "since": env["YT_SINCE"], "count": len(videos), "videos": videos}
+    results = []
+    for d, playlist in playlists.items():  # one bad playlist doesn't hide the others
+        entry = {"domain": d, "playlist": playlist}
+        try:
+            entry["videos"] = fetch_items(playlist, since, token, kb_domains.path(d, "raw"))
+            entry["count"] = len(entry["videos"])
+        except ApiError as e:
+            entry["error"] = f"playlist {playlist}: {e}"
+        results.append(entry)
+    return {"ok": not any("error" in r for r in results), "since": since, "domains": results,
+            "without_playlist": missing}
 
 
 # --------------------------------------------------------------------------- main
@@ -246,19 +263,21 @@ def cmd_list(env: dict) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list", help="list videos added since YT_SINCE")
+    ls = sub.add_parser("list", help="list videos added since YT_SINCE, per domain")
+    ls.add_argument("--domain", help="only this domain (default: all)")
     a = sub.add_parser("auth", help="OAuth device flow: --client-json, then --device-code")
     g = a.add_mutually_exclusive_group(required=True)
     g.add_argument("--client-json", type=Path, help="OAuth client JSON downloaded from Google Cloud")
     g.add_argument("--device-code", help="device_code from step 1; waits until approved")
-    s = sub.add_parser("set", help="store playlist / since in .env")
-    s.add_argument("--playlist", help="likes (default), a playlist id or URL")
+    s = sub.add_parser("set", help="store a domain's playlist / the start date in .env")
+    s.add_argument("--domain", help="the domain the playlist feeds")
+    s.add_argument("--playlist", help="likes, a playlist id or URL")
     s.add_argument("--since", help="today or YYYY-MM-DD")
     args = ap.parse_args(argv)
 
     try:
         if args.cmd == "list":
-            result = cmd_list(load_env())
+            result = cmd_list(load_env(), args.domain)
         elif args.cmd == "auth" and args.client_json:
             result = auth_start(args.client_json)
         elif args.cmd == "auth":
@@ -266,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             updates = {}
             if args.playlist is not None:
-                updates["YT_PLAYLIST"] = parse_playlist(args.playlist)
+                updates[playlist_key(kb_domains.pick(args.domain))] = parse_playlist(args.playlist)
             if args.since is not None:
                 updates["YT_SINCE"] = parse_since(args.since)
             if not updates:

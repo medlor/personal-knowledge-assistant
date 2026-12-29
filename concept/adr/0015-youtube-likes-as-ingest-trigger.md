@@ -1,6 +1,6 @@
 # ADR-0015: YouTube likes as an ingest trigger
 
-Status: accepted (step 1: list only) · 2026-12-11
+Status: accepted (step 1: list only) · 2026-12-11 · one playlist per domain since [ADR-0016](0016-knowledge-domains.md)
 
 ## Context
 
