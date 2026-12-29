@@ -4,8 +4,8 @@ Turn the videos and articles you consume into a personal, searchable knowledge b
 that AI agents build and maintain for you, where every fact links back to the exact
 place it came from.
 
-You hand your agent a YouTube link or a blog post, or you just like a video on
-YouTube and ask what's new. It saves the original, extracts
+You hand your agent a YouTube link or a blog post, or you just add a video to a YouTube
+playlist and ask what's new. It saves the original, extracts
 the people, tools, topics and practices it mentions into a graph of plain Markdown
 files, and can then answer your questions from it, citing the video timestamp or
 article section for each claim. You can also browse the knowledge base as a static
@@ -31,13 +31,16 @@ saved article it came from.*
   and rendered to static HTML for browsing.
 - **Deterministic where possible, agentic where needed.** Python scripts fetch, hash,
   index, validate and search. LLM agents only extract and merge knowledge.
+- **Separate domains, one stack.** Unrelated subjects (say AI, finance and games) each get
+  their own independent knowledge base, with their own concept types. The skills are
+  shared and search covers all of them.
 - **Honest answers.** The agent answers from the knowledge base only, checks each
   claim against its source, and says plainly what the knowledge base doesn't contain.
 
 ## How it works
 
 ```
-YouTube likes ─yt-likes─╮
+YouTube lists ─yt-likes─╮
 YouTube video ──────────┴─yt-transcribe─┐
                                         ├──▶ raw/ ──raw-to-knowledge-base──▶ knowledge/ ──▶ ask questions
 Web article ─────────────web-transcribe─┘   (inputs)    (parallel subagents)  (OKF graph)
@@ -48,11 +51,14 @@ Web article ─────────────web-transcribe─┘   (input
 | Skill | Does |
 |---|---|
 | `yt-transcribe` | YouTube URL → timestamped transcript with metadata in `raw/`. |
-| `yt-likes` | Lists the videos you liked (or added to a chosen playlist) since a date, via the YouTube Data API; guides the one-time OAuth setup. |
+| `yt-likes` | Lists the videos added to each domain's playlist (or liked) since a date, via the YouTube Data API; guides the one-time OAuth setup. |
 | `web-transcribe` | Article URL(s) → standalone HTML with its images and a metadata sidecar in `raw/`. |
 | `raw-to-knowledge-base` | Ingests new or changed files from `raw/`: one extraction subagent per file in parallel, then merge, index, validate and a self-check with probe questions. |
-| `knowledge-to-html` | Renders `knowledge/` as a static HTML site in `site/` with backlinks, linked footnotes and in-browser BM25 search. Runs after every ingest. |
+| `knowledge-to-html` | Renders each domain's `knowledge/` as a static HTML site in its `site/` with backlinks, linked footnotes and in-browser BM25 search. Runs after every ingest. |
 | `summary-to-telegram` | Posts a short summary of each newly ingested source to Telegram (optional). |
+
+Everything from `raw/` to `site/` exists once per domain, in `domains/<domain>/` (see
+[Domains](#domains)).
 
 Questions are answered by the agent itself: in Claude Code a prompt hook runs a BM25
 search over the knowledge base on every question and hands the hits to the agent,
@@ -67,7 +73,7 @@ which reads the concepts and, where needed, the raw source.
   inline, so there is no virtualenv to set up (Python 3.12+ is fetched by uv if needed).
 - For YouTube: [Deno](https://deno.com/) or Node.js, which `yt-dlp` needs as its
   JavaScript runtime.
-- For YouTube likes (optional): a free Google Cloud project with the YouTube Data
+- For YouTube playlists (optional): a free Google Cloud project with the YouTube Data
   API v3 enabled (one-time setup of about 5 minutes, guided by the agent).
 - For Telegram (optional): a bot token and a group chat ID.
 
@@ -79,23 +85,45 @@ cp .env.sample .env        # only if you want Telegram summaries; then fill it i
 claude                     # start Claude Code in the repo
 ```
 
-Then just talk to the agent:
+Then just talk to the agent. Start with a first domain:
 
 | You say | What happens |
 |---|---|
-| "Transcribe https://www.youtube.com/watch?v=…" | `yt-transcribe` writes `raw/<date>-<channel>-<title>--<id>.md`. |
-| "What did I like on YouTube lately?" | `yt-likes` lists the new likes and marks the ones already in `raw/`; it asks for credentials, playlist and start date on first use. |
-| "Check my latest YouTube likes and ingest them" | `yt-likes` lists them, `yt-transcribe` saves each one, then `raw-to-knowledge-base` ingests them. |
-| "Save https://example.com/blog/post" | `web-transcribe` writes `raw/<date>-<site>-<title>--<key>.html` (+ `.html.json`, `.assets/`). |
+| "Add a domain for board games" | `kb.py add-domain` creates `domains/board-games/`; you agree on its scope and concept types. |
+| "Transcribe https://www.youtube.com/watch?v=… for AI" | `yt-transcribe` writes `raw/<date>-<channel>-<title>--<id>.md`. |
+| "What's new in my YouTube playlists?" | `yt-likes` lists the new videos per domain and marks the ones already in `raw/`; it asks for credentials, playlists and start date on first use. |
+| "Check my playlists and ingest the new videos" | `yt-likes` lists them, `yt-transcribe` saves each one, then `raw-to-knowledge-base` ingests them. |
+| "Save https://example.com/blog/post to financial" | `web-transcribe` writes `raw/<date>-<site>-<title>--<key>.html` (+ `.html.json`, `.assets/`). |
 | "Add the latest 5 posts of example.com/blog" | The agent reads the blog's RSS feed and saves all five. |
 | "Update the knowledge base" | `raw-to-knowledge-base` ingests everything pending into `knowledge/`, rebuilds `site/` and sends the Telegram summaries. |
 | "Rebuild the HTML site" | `knowledge-to-html` re-renders `site/` (only changed files are written). |
 | "What does my knowledge base say about …?" | The agent searches, reads, checks and answers with citations and a `Found via:` line. |
 
-A fresh clone starts with an empty knowledge base. The first ingest creates
-`knowledge/` and `evals/`. Any other file (notes, PDFs, …) can be dropped into `raw/`
-directly; binary files need a sidecar `raw/<file>.json` with at least `source_url`,
+A fresh clone starts without domains. The first ingest of a domain creates its
+`knowledge/` and `evals/`. Any other file (notes, PDFs, …) can be dropped into a domain's
+`raw/` directly; binary files need a sidecar `raw/<file>.json` with at least `source_url`,
 `retrieved_at` and `title`.
+
+## Domains
+
+```
+domains/
+  ai/         domain.md  raw/  knowledge/  evals/  site/
+  financial/  domain.md  raw/  knowledge/  evals/  site/
+  games/      …
+```
+
+- `domain.md` holds the title, the scope, extra concept types (e.g. `Game`, `Mechanic`) and
+  hints for the extractor (e.g. "date every interest rate").
+- A source belongs to the domain it is saved in: by its YouTube playlist, by the domain
+  you name, or by the folder you drop it into. The agent asks rather than guesses.
+- Domains never link to or merge with each other. Search covers all of them, or one with
+  `--domain`.
+- Use a few broad domains. They organize, they don't protect: keep private data in a
+  separate clone.
+
+Upgrading a clone from before domains, and the reasons behind this:
+[ADR-0016](concept/adr/0016-knowledge-domains.md).
 
 ## Browsing the knowledge base
 
@@ -105,9 +133,9 @@ directly; binary files need a sidecar `raw/<file>.json` with at least `source_ur
 
 ![Source page with the article's summary, metadata, links to the original and the saved copy, and the concepts extracted from it](docs/images/site-source.png)
 
-Open `site/index.html` in a browser. It works from the filesystem (`file://`), with
+Open `domains/<domain>/site/index.html` in a browser; the header links to the other domains. It works from the filesystem (`file://`), with
 no server and no network; from Windows under WSL use
-`\\wsl.localhost\<distro>\<repo path>\site\index.html`.
+`\\wsl.localhost\<distro>\<repo path>\domains\<domain>\site\index.html`.
 
 The site has one page per concept with a type sidebar and a rail (outline, sources,
 "linked from", "links to"), plus type pages, a tag index, the change log and an
@@ -120,23 +148,24 @@ JavaScript.
 `site/` is derived, gitignored and rebuilt by every ingest; never edit it by hand.
 Details: [ADR-0013](concept/adr/0013-static-html-site-with-browser-bm25.md).
 
-## YouTube likes (optional)
+## YouTube playlists (optional)
 
-Your likes on YouTube are your reading list. Like a video on your phone or TV, then
-tell the agent "check my latest YouTube likes and ingest them": it lists the videos
-liked since your start date, transcribes the new ones and adds them to the knowledge
-base. Nothing is ingested without being asked: `yt-likes` only lists, and marks
-the videos that are already in `raw/`.
+Your YouTube playlists are your reading list. Create one per domain (e.g. "KB AI", "KB
+Games"; they can be private) and add videos from your phone or TV. Then tell the agent
+"check my playlists and ingest the new videos": it lists the videos added since your start
+date, transcribes the new ones into the playlist's domain and ingests them. Nothing is
+ingested without being asked: `yt-likes` only lists, and marks the videos that are
+already in `raw/`.
 
 ```
 $ uv run .agent/skills/yt-likes/scripts/yt_likes.py list
-{"ok": true, "playlist": "LL", "since": "2026-12-11", "count": 1, "videos": [
-  {"title": "AI Evals Full Course: …", "channel": "…", "added_at": "2026-12-11T20:11:26Z",
-   "url": "https://www.youtube.com/watch?v=…", "in_raw": false}]}
+{"ok": true, "since": "2026-12-11", "domains": [
+  {"domain": "ai", "playlist": "PL…", "count": 1, "videos": [
+    {"title": "AI Evals Full Course: …", "channel": "…", "added_at": "2026-12-11T20:11:26Z",
+     "url": "https://www.youtube.com/watch?v=…", "in_raw": false}]}], "without_playlist": []}
 ```
 
-- **What it watches:** *Liked videos* by default, or any playlist of yours. A
-  dedicated "to KB" playlist gives more control than likes.
+- **What it watches:** one playlist of yours per domain. *Liked videos* (`likes`) works too.
 - **From when:** only videos added on or after a start date (`today` by default), so
   your liking history from earlier years isn't pulled in.
 - **Setup:** on first use the agent walks you through it: create a Google Cloud
@@ -144,11 +173,11 @@ $ uv run .agent/skills/yt-likes/scripts/yt_likes.py list
   token doesn't expire after 7 days), create a *TVs and Limited Input devices* client
   and hand over its JSON file. You then sign in once by entering a code on the
   Google page the agent shows you. The script stores the client, refresh token,
-  playlist and start date in `.env` itself; you never edit it.
+  playlists and start date in `.env` itself; you never edit it.
 - **Access:** read-only (`youtube.readonly`), to your own account only.
 
-Change the playlist or start date any time:
-`yt_likes.py set --playlist likes|<id>|<url> --since today|YYYY-MM-DD`.
+Change a playlist or the start date any time:
+`yt_likes.py set --domain <domain> --playlist likes|<id>|<url>`, `yt_likes.py set --since today|YYYY-MM-DD`.
 Details: [ADR-0015](concept/adr/0015-youtube-likes-as-ingest-trigger.md).
 
 ## Telegram setup (optional)
@@ -159,23 +188,23 @@ Details: [ADR-0015](concept/adr/0015-youtube-likes-as-ingest-trigger.md).
 3. Put both into `.env` (copied from [`.env.sample`](.env.sample)):
    `TELEGRAM_BOT_TOKEN=…` and `TELEGRAM_CHAT_ID=…`.
 
-Each new source is sent once, as a short message with title, channel or author, date,
-description, link and summary. Ask for "details" to also get an HTML page with the key
-points. Sent sources are tracked in `.telegram-sent.json`.
+Each new source is sent once, as a short message with title, `#<domain>` hashtag, channel
+or author, date, description, link and summary. Ask for "details" to also get an HTML page with the key
+points. Sent sources are tracked in `domains/<domain>/.telegram-sent.json`.
 
 ## Running the scripts by hand
 
 Everything the skills do can also be run directly from the repo root:
 
 ```bash
-uv run .agent/skills/yt-transcribe/scripts/yt_transcribe.py "https://www.youtube.com/watch?v=…"
-uv run .agent/skills/web-transcribe/scripts/web_transcribe.py "<url>" ["<url>" …]
-uv run .agent/skills/yt-likes/scripts/yt_likes.py list                  # new likes since YT_SINCE
-uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py status          # what is pending?
+uv run .agent/skills/yt-transcribe/scripts/yt_transcribe.py "https://www.youtube.com/watch?v=…" --domain ai
+uv run .agent/skills/web-transcribe/scripts/web_transcribe.py "<url>" ["<url>" …] --domain ai
+uv run .agent/skills/yt-likes/scripts/yt_likes.py list                  # new videos per domain since YT_SINCE
+uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py status          # what is pending? (all domains, or --domain ai)
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py validate        # OKF + project rules
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py search "<question>"
 uv run .agent/skills/raw-to-knowledge-base/scripts/kb.py eval-search     # search recall over the probes
-uv run .agent/skills/knowledge-to-html/scripts/build_site.py              # render site/ (or --out <dir>)
+uv run .agent/skills/knowledge-to-html/scripts/build_site.py              # render every domain's site/
 uv run .agent/skills/summary-to-telegram/scripts/send_summaries.py --dry-run   # preview messages
 uv run .agent/skills/knowledge-to-html/scripts/screenshots.py              # refresh the README images in docs/images/
 ```
@@ -192,14 +221,15 @@ The extraction itself needs an agent; see the `raw-to-knowledge-base` skill.
 | `AGENTS.md` | Instructions and rules for agents working in this repo (`CLAUDE.md` points to it). | yes |
 | `.claude/settings.json` | Claude Code default model and the search prompt hook. | yes |
 | `.env.sample` | Template for `.env`. | yes |
-| `raw/` | Your inputs and their metadata, never edited. | **no** |
-| `knowledge/` | Your knowledge graph. Start reading at `knowledge/index.md`. | **no** |
-| `site/` | HTML site rendered from `knowledge/`. Open `site/index.html`. | **no** |
-| `evals/probes/` | Probe questions per source, used to check ingest and search. | **no** |
-| `.env`, `.telegram-sent.json` | Telegram and YouTube secrets, sent state. | **no** |
+| `domains/<domain>/domain.md` | Scope, extra concept types and extraction hints of a domain. | **no** |
+| `…/raw/` | Your inputs and their metadata, never edited. | **no** |
+| `…/knowledge/` | The domain's knowledge graph. Start reading at `knowledge/index.md`. | **no** |
+| `…/site/` | HTML site rendered from `knowledge/`. Open `site/index.html`. | **no** |
+| `…/evals/probes/` | Probe questions per source, used to check ingest and search. | **no** |
+| `.env` | Telegram and YouTube secrets, playlists. | **no** |
 
-Your data never goes into git, so this repo can be shared without it. **Back up `raw/`,
-`knowledge/` and `evals/` yourself** (a private repo, a synced folder or an archive).
+Your data never goes into git, so this repo can be shared without it. **Back up
+`domains/` yourself** (a private repo, a synced folder or an archive).
 `knowledge/` can be rebuilt from `raw/`, but that means a full re-ingest.
 
 ## Tests

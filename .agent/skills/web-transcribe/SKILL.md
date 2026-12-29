@@ -2,7 +2,7 @@
 name: web-transcribe
 description: >
   Save a web article (blog post, essay, documentation page) as a standalone HTML page
-  with its images in this repo's raw/ folder, plus a JSON metadata sidecar. Invoke this
+  with its images in the raw/ folder of a knowledge domain, plus a JSON metadata sidecar. Invoke this
   skill whenever the user gives a non-YouTube http(s) URL and wants the page saved,
   archived, noted or its knowledge ingested, even if they don't say "transcribe".
   Also invoke when the user runs /web-transcribe with a URL.
@@ -19,8 +19,11 @@ YouTube URLs go to `yt-transcribe` instead.
 From the repo root (needs `uv`; dependencies are inline, PEP 723):
 
 ```bash
-uv run .agent/skills/web-transcribe/scripts/web_transcribe.py "<url>" ["<url>" ...] [--out <dir>] [--force]
+uv run .agent/skills/web-transcribe/scripts/web_transcribe.py "<url>" ["<url>" ...] --domain <name> [--force]
 ```
+
+The page goes to `domains/<name>/raw/`. Use the domain the user names; if they name none, ask
+(`kb.py domains` lists them). The option is required when there are several domains.
 
 It prints one JSON line per URL: `{"ok": true, "url": "...", "file": "...", "cached": false}`,
 or `{"ok": false, "url": "...", "error": "..."}`. A failed URL doesn't stop the others,

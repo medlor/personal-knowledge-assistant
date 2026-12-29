@@ -1,29 +1,32 @@
 ---
 name: yt-likes
 description: >
-  List the YouTube videos the user liked (or added to a chosen playlist) since a
+  List the YouTube videos added to the playlist of each knowledge domain (or liked) since a
   start date, through the YouTube Data API with OAuth, and show them so they can be
   picked for ingest. Guides the user through the one-time Google credential setup and
-  asks for the playlist and start date when they are not configured. Use it when the
+  asks for the playlists and start date when they are not configured. Use it when the
   user asks for their YouTube likes, liked videos, new videos in their watch/KB
   playlist, or what is new to ingest from YouTube. It does not ingest anything.
 ---
 
 # yt-likes
 
-Reads one playlist of the user's YouTube account (default: **Liked videos**, id `LL`)
-and lists the entries added on or after a start date. It only reads and lists: it
+Reads one playlist per knowledge domain from the user's YouTube account and lists the
+entries added on or after a start date. The playlist decides the domain of its videos
+(ADR-0016). **Liked videos** (`likes`, id `LL`) can serve as a domain's playlist too. It only reads and lists: it
 writes nothing to `raw/`. Rationale: `concept/adr/0015-youtube-likes-as-ingest-trigger.md`.
 
 Config is kept in `<repo>/.env`. The script writes it, so the user never edits it:
-`YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`, `YT_PLAYLIST`, `YT_SINCE`.
+`YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`, `YT_SINCE`, and
+`YT_PLAYLIST_<DOMAIN>` per domain.
 
 ```bash
 S=.agent/skills/yt-likes/scripts/yt_likes.py
-uv run $S list                                        # main entry
+uv run $S list [--domain <name>]                      # main entry; default: all domains
 uv run $S auth --client-json <file>                   # auth step 1
 uv run $S auth --device-code <device_code>            # auth step 2 (waits up to 10 min)
-uv run $S set --playlist likes|<id>|<url> --since today|YYYY-MM-DD
+uv run $S set --domain <name> --playlist likes|<id>|<url>
+uv run $S set --since today|YYYY-MM-DD                # one start date for all playlists
 ```
 
 Each run prints one JSON object.
@@ -35,10 +38,10 @@ Always start with `list` and act on its answer. Repeat until it returns `"ok": t
 | `list` answers | Do |
 |---|---|
 | `"need": "auth"` | Tell the user the `reason` in one line (no credentials yet / token expired or revoked / client rejected), then follow **Set up credentials**. If a client is already configured and only the token is bad, skip to step 3 there. |
-| `"need": "playlist"` | Ask which playlist to watch: **Liked videos (default)**, or another playlist (an ID or URL; a dedicated "to KB" playlist gives more control than likes). Run `set --playlist <answer>`. |
+| `"need": "playlist"` | No domain has a playlist yet. Ask for one per domain (an ID or URL; suggest names like "KB AI"). The user creates them, because access is read-only. Run `set --domain <name> --playlist <answer>` for each. |
 | `"need": "since"` | Ask: "Start from today (only videos added from now on), or from an earlier date?" Default: today. Run `set --since today` or `set --since YYYY-MM-DD`. |
 | `"ok": true` | Present the videos (see **Present**). |
-| `"error"` | Show it. A playlist error usually means a wrong ID or a private playlist on another account. |
+| `"error"` (also per domain) | Show it, and present the other domains' videos. A playlist error usually means a wrong ID or a private playlist on another account. |
 
 ## Set up credentials
 
@@ -81,13 +84,13 @@ Never print the client secret or the refresh token, and never ask the user to ed
 
 ## Present
 
-Show a short table, newest first: added date, title (linked to `url`), channel, and
-whether the video is already in `raw/` (`in_raw`). Give the total. Mention the playlist
-and the start date (`since`) so the user knows what was checked. If the list is
+Show a short table per domain, newest first: added date, title (linked to `url`), channel, and
+whether the video is already in `raw/` (`in_raw`). Give the totals. Mention empty
+playlists, domains in `without_playlist`, and the start date (`since`) so the user knows what was checked. If the list is
 empty, say so: with `since` = today, only videos liked from now on show up.
 
-Stop here. Don't run `yt-transcribe` or the ingest unless the user asks. The video
-URLs can be handed to `yt-transcribe` as they are.
+Stop here. Don't run `yt-transcribe` or the ingest unless the user asks. Then hand
+the video URLs to `yt-transcribe` with the `--domain` they were listed under.
 
 ## Tests
 

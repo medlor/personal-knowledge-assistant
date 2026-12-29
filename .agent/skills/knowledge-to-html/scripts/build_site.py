@@ -3,14 +3,14 @@
 # dependencies = ["pyyaml>=6", "beautifulsoup4>=4.12", "pillow>=10",
 #                 "markdown-it-py>=3", "mdit-py-plugins>=0.4"]
 # ///
-"""Render the knowledge graph (knowledge/, an OKF bundle) as static HTML in site/.
+"""Render each domain's knowledge graph (an OKF bundle) as static HTML in its site/.
 
 The pages open straight from the filesystem (file://): no server, no network, no
 external resources. Search is BM25 in the browser over the same documents, weights
 and Porter stems as `kb.py search` (ADR-0013); the postings are precomputed here with
 SQLite FTS5 so both rank alike.
 
-    uv run .agent/skills/knowledge-to-html/scripts/build_site.py [--out DIR]
+    uv run .agent/skills/knowledge-to-html/scripts/build_site.py [--domain NAME [--out DIR]]
 
 Every run renders the whole site, then writes only the files that changed and deletes
 the ones no longer produced (it is derived, like knowledge/).
@@ -35,6 +35,7 @@ WEB = HERE / "web"
 sys.path.insert(0, str(HERE.parents[1] / "raw-to-knowledge-base" / "scripts"))
 sys.path.insert(0, str(HERE))
 import kb  # noqa: E402
+import kb_domains  # noqa: E402
 import pages  # noqa: E402
 
 HREF_RE = re.compile(r'href="([^"]*)"')
@@ -252,7 +253,7 @@ def search_index(concepts: dict, raw_hrefs: dict[str, str]) -> dict:
     """BM25 data for the browser, built from the same documents and FTS5 tokenizer
     (unicode61 + Porter) as `kb.py search`, so in-page ranking matches it. Per doc:
     weighted term frequency (title 5, description 3, body 1) and token count."""
-    docs = kb.search_documents(include_raw=True)
+    docs = kb.search_documents(include_raw=True, domains=[kb.DOMAIN])
     con = sqlite3.connect(":memory:")
     con.execute("CREATE VIRTUAL TABLE d USING fts5(title, description, body,"
                 " tokenize='porter unicode61')")
@@ -319,8 +320,23 @@ def sync(src: Path, dst: Path) -> dict:
     return stats
 
 
+def has_concepts(domain: str) -> bool:
+    return any(p.name not in kb.RESERVED
+               for p in kb.bundle_concepts(kb_domains.path(domain, "knowledge")))
+
+
+def site_info() -> dict:
+    """Title of the current domain, headings of its types, and the other domains' sites."""
+    def title(d: str) -> str:
+        return str(kb.domain_config(d).get("title") or d)
+    return {"title": title(kb.DOMAIN),
+            "plural": {t: kb.dir_title(d) for t, d in kb.TYPES.items()},
+            "others": [(title(d), kb_domains.path(d, "site", "index.html"))
+                       for d in kb_domains.names() if d != kb.DOMAIN and has_concepts(d)]}
+
+
 def build(out: Path) -> dict:
-    """Render the whole site into a scratch dir next to `out`, then sync it into `out`
+    """Render the current domain's whole site into a scratch dir next to `out`, then sync it into `out`
     so only changed pages are written (ADR-0013). Pages embed the sidebar and
     backlinks, so everything is rendered each time; that takes a few seconds."""
     tmp = out.with_name(f".{out.name}.tmp")
@@ -337,7 +353,7 @@ def build(out: Path) -> dict:
         index = search_index(graph["concepts"], raw_hrefs)
         for c in graph["concepts"].values():
             c["rawHref"] = raw_hrefs.get(c["raw"] or "", "")
-        pages.write(tmp, graph, index, WEB)
+        pages.write(tmp, graph, index, WEB, site_info())
         stats = sync(tmp, out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -347,9 +363,21 @@ def build(out: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, default=kb.REPO_ROOT / "site")
+    ap.add_argument("--domain", help="only this domain (default: all that have concepts)")
+    ap.add_argument("--out", type=Path, help="default: domains/<domain>/site; needs --domain")
     a = ap.parse_args(argv)
-    print(json.dumps(build(a.out), indent=2))
+    if a.out and not a.domain:
+        ap.error("--out needs --domain")
+    results = {}
+    try:
+        for domain in kb_domains.select(a.domain):
+            if has_concepts(domain):
+                kb.use_domain(domain)
+                results[domain] = build(a.out or kb_domains.path(domain, "site"))
+    except kb_domains.DomainError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+    print(json.dumps(results, indent=2))
     return 0
 
 

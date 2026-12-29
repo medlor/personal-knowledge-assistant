@@ -2,10 +2,10 @@
 # requires-python = ">=3.12"
 # dependencies = ["pyyaml>=6"]
 # ///
-"""Send not-yet-sent Source summaries from knowledge/sources/ to a Telegram group.
+"""Send not-yet-sent Source summaries of all domains to a Telegram group.
 
 Each Source becomes a short human-readable message (Telegram HTML): a header with title,
-channel/author, date, description and original link, then the Summary, with all graph
+domain hashtag, channel/author, date, description and original link, then the Summary, with all graph
 references removed (concept links -> plain text, timestamp and "§ section" citation links
 and footnotes dropped). With --details the same message is followed by an attached
 standalone HTML page that also holds the Key points.
@@ -13,9 +13,10 @@ See concept/adr/0005-summary-to-telegram.md and concept/adr/0009-short-telegram-
 
 Usage (from the repo root):
     uv run .agent/skills/summary-to-telegram/scripts/send_summaries.py [slug ...]
-        [--details] [--dry-run] [--mark-sent]
+        [--domain <name>] [--details] [--dry-run] [--mark-sent]
 
-    (no args)    send every Source not listed in .telegram-sent.json
+    (no args)    send every Source not listed in its domain's .telegram-sent.json
+    --domain     only this domain (default: all)
     slug ...     only these Sources; sent even if already sent before
     --details    also attach an HTML page with Summary and Key points
     --dry-run    print the messages, send nothing, record nothing
@@ -41,10 +42,10 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-SOURCES_DIR = REPO_ROOT / "knowledge" / "sources"
-STATE_FILE = REPO_ROOT / ".telegram-sent.json"
-ENV_FILE = REPO_ROOT / ".env"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "raw-to-knowledge-base" / "scripts"))
+import kb_domains  # noqa: E402
+
+ENV_FILE = kb_domains.REPO_ROOT / ".env"
 API = "https://api.telegram.org/bot{token}/{method}"
 LIMIT = 4000  # Telegram allows 4096 UTF-16 units; keep headroom
 MESSAGE_SECTIONS = ("Summary",)
@@ -83,14 +84,20 @@ def load_env(path: Path | None = None) -> dict[str, str]:
     return env
 
 
-def load_state() -> list[str]:
-    if not STATE_FILE.exists():
+def state_file(domain: str) -> Path:
+    return kb_domains.path(domain, ".telegram-sent.json")
+
+
+def load_state(domain: str) -> list[str]:
+    path = state_file(domain)
+    if not path.exists():
         return []
-    return list(json.loads(STATE_FILE.read_text(encoding="utf-8")).get("sent", []))
+    return list(json.loads(path.read_text(encoding="utf-8")).get("sent", []))
 
 
-def save_state(sent: list[str]) -> None:
-    STATE_FILE.write_text(json.dumps({"sent": sorted(set(sent))}, indent=2) + "\n", encoding="utf-8")
+def mark_sent(domain: str, slug: str) -> None:
+    sent = sorted({*load_state(domain), slug})
+    state_file(domain).write_text(json.dumps({"sent": sent}, indent=2) + "\n", encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- parsing
@@ -169,10 +176,11 @@ def source_info(meta: dict) -> tuple[str, str, str]:
     return str(who or ""), str(when or ""), str(url or "")
 
 
-def header(meta: dict) -> str:
+def header(meta: dict, domain: str = "") -> str:
     who, when, url = source_info(meta)
     lines = [f"<b>{html.escape(str(meta.get('title', '')))}</b>"]
-    byline = " · ".join(html.escape(x) for x in (who, when) if x)
+    tag = "#" + domain.replace("-", "_") if domain else ""  # tappable filter in Telegram
+    byline = " · ".join(html.escape(x) for x in (tag, who, when) if x)
     if byline:
         lines.append(byline)
     if meta.get("description"):
@@ -182,10 +190,10 @@ def header(meta: dict) -> str:
     return "\n".join(lines)
 
 
-def render(meta: dict, body: str) -> list[str]:
+def render(meta: dict, body: str, domain: str = "") -> list[str]:
     """One Source -> list of Telegram HTML messages (header only in the first)."""
     secs = sections(body)
-    blocks = [header(meta)]
+    blocks = [header(meta, domain)]
     for name in MESSAGE_SECTIONS:
         if secs.get(name):
             parts = clean_block(secs[name])
@@ -351,47 +359,61 @@ def send_document(token: str, chat_id: str, filename: str, content: str,
 # --------------------------------------------------------------------------- main
 
 
-def all_sources() -> dict[str, tuple[dict, str]]:
+def all_sources(domains: list[str]) -> dict[tuple[str, str], tuple[dict, str]]:
+    """(domain, slug) -> (frontmatter, body)."""
     out = {}
-    for path in sorted(SOURCES_DIR.glob("*.md")):
-        if path.name == "index.md":
-            continue
-        parsed = read_source(path)
-        if parsed:
-            out[path.stem] = parsed
+    for domain in domains:
+        for path in sorted(kb_domains.path(domain, "knowledge", "sources").glob("*.md")):
+            if path.name == "index.md":
+                continue
+            parsed = read_source(path)
+            if parsed:
+                out[domain, path.stem] = parsed
     return out
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("slugs", nargs="*", help="only these Sources (re-sends if already sent)")
+    ap.add_argument("--domain", help="only this domain (default: all)")
     ap.add_argument("--details", action="store_true",
                     help="also attach an HTML page with Summary and Key points")
     ap.add_argument("--dry-run", action="store_true", help="print messages, send nothing")
     ap.add_argument("--mark-sent", action="store_true", help="record as sent without sending")
     args = ap.parse_args(argv)
 
-    sources = all_sources()
-    sent = load_state()
+    try:
+        domains = kb_domains.select(args.domain)
+    except kb_domains.DomainError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+    sources = all_sources(domains)
     if args.slugs:
-        unknown = [s for s in args.slugs if s not in sources]
-        if unknown:
-            print(json.dumps({"ok": False, "error": f"unknown Source slugs: {unknown}"}))
-            return 1
-        todo = list(args.slugs)
+        todo = []
+        for slug in args.slugs:
+            found = [key for key in sources if key[1] == slug]
+            if len(found) != 1:
+                error = (f"{slug} exists in several domains, pass --domain" if found
+                         else f"unknown Source slug: {slug}")
+                print(json.dumps({"ok": False, "error": error}))
+                return 1
+            todo += found
     else:
-        todo = [s for s in sources if s not in sent]
+        sent = {d: set(load_state(d)) for d in domains}
+        todo = [(d, s) for d, s in sources if s not in sent[d]]
 
     if args.dry_run:
-        out = {"ok": True, "dry_run": True, "messages": {s: render(*sources[s]) for s in todo}}
+        out = {"ok": True, "dry_run": True,
+               "messages": {f"{d}/{s}": render(*sources[d, s], d) for d, s in todo}}
         if args.details:
-            out["documents"] = {s: {"filename": html_filename(sources[s][0]),
-                                    "html": render_html(*sources[s])} for s in todo}
+            out["documents"] = {f"{d}/{s}": {"filename": html_filename(sources[d, s][0]),
+                                             "html": render_html(*sources[d, s])} for d, s in todo}
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
     if args.mark_sent:
-        save_state(sent + todo)
-        print(json.dumps({"ok": True, "marked_sent": todo}))
+        for d, s in todo:
+            mark_sent(d, s)
+        print(json.dumps({"ok": True, "marked_sent": [f"{d}/{s}" for d, s in todo]}))
         return 0
 
     env = load_env()
@@ -401,11 +423,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     done, failed = [], {}
-    for slug in todo:
+    for domain, slug in todo:
         try:
-            meta, body = sources[slug]
+            meta, body = sources[domain, slug]
             first = None
-            for i, msg in enumerate(render(meta, body)):
+            for i, msg in enumerate(render(meta, body, domain)):
                 mid = send_message(token, chat_id, msg, preview=(i == 0))
                 first = first or mid
                 time.sleep(1)  # stay well below group rate limits
@@ -415,11 +437,10 @@ def main(argv: list[str] | None = None) -> int:
                               caption=caption, reply_to=first)
                 time.sleep(1)
         except Exception as exc:  # noqa: BLE001 - report and continue with the next Source
-            failed[slug] = str(exc)
+            failed[f"{domain}/{slug}"] = str(exc)
             continue
-        done.append(slug)
-        sent.append(slug)
-        save_state(sent)  # persist after each Source so a crash doesn't cause resends
+        done.append(f"{domain}/{slug}")
+        mark_sent(domain, slug)  # persist after each Source so a crash doesn't cause resends
     print(json.dumps({"ok": not failed, "sent": done, "failed": failed}))
     return 1 if failed else 0
 

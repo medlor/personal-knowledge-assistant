@@ -1,8 +1,8 @@
 ---
 name: knowledge-to-html
 description: >
-  Render the knowledge graph (knowledge/) as a static, good-looking HTML site in site/
-  that opens straight from the filesystem (no server), with BM25 search in the page
+  Render the knowledge graph of each domain as a static, good-looking HTML site in
+  domains/<domain>/site/ that opens straight from the filesystem (no server), with BM25 search in the page
   that ranks like kb.py search. Use it as a step of raw-to-knowledge-base, or when
   the user asks to render, rebuild, export, open or browse the knowledge base / wiki
   as HTML.
@@ -17,15 +17,17 @@ Design and rationale: `concept/adr/0013-static-html-site-with-browser-bm25.md`.
 From the repo root:
 
 ```bash
-uv run .agent/skills/knowledge-to-html/scripts/build_site.py              # into site/
-uv run .agent/skills/knowledge-to-html/scripts/build_site.py --out <dir>
+uv run .agent/skills/knowledge-to-html/scripts/build_site.py                    # all domains
+uv run .agent/skills/knowledge-to-html/scripts/build_site.py --domain <name>    # one; [--out <dir>]
 ```
 
-It renders the whole site into a scratch dir, then updates `site/` (or `--out`)
+Each domain with concepts gets its own site, linked to the others in the header; rebuild all
+of them after a domain gets its first concepts. It renders the whole site into a scratch dir, then updates `site/` (or `--out`)
 differentially: it writes only the changed files and deletes stale ones. It prints a
 JSON summary with `written`, `unchanged` and `removed` counts. The
-`raw-to-knowledge-base` skill runs it automatically as step 6 of every ingest. Never edit `site/` by hand. Open `site/index.html` in a browser; from Windows
-use `\\wsl.localhost\<distro>\<repo path>\site\index.html`.
+`raw-to-knowledge-base` skill runs it automatically as step 6 of every ingest. Never edit `site/` by hand. Open
+`domains/<domain>/site/index.html` in a browser; from Windows
+use `\\wsl.localhost\<distro>\<repo path>\domains\<domain>\site\index.html`.
 
 The site is a multi-page docs layout: one page per concept with a type sidebar and a
 rail with the outline, sources, "linked from" and "links to"; type pages, tags, the
@@ -45,7 +47,7 @@ change log and an overview. It reads without JavaScript; `/` focuses the search.
 ## README screenshots
 
 `scripts/screenshots.py` captures the four README images in `docs/images/` from
-`site/` with headless Chromium (Playwright; ADR-0014). Run it only when asked to
+the site of `--domain` (default `ai`) with headless Chromium (Playwright; ADR-0014). Run it only when asked to
 refresh them, and only commit them if every source shown is public.
 
 ## Keep in sync

@@ -1,6 +1,6 @@
 # ADR-0004: Fixed starter set of concept types, one directory per type, English
 
-Status: accepted · 2026-12-09
+Status: accepted · 2026-12-09 · domains can add types since [ADR-0016](0016-knowledge-domains.md)
 
 ## Context
 

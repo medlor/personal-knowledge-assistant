@@ -1,15 +1,16 @@
 # Personal knowledge base data stays local; the repo ships only the solution stack
-# (see concept/adr/0012). Back these up outside git.
+# (see concept/adr/0012, 0016). Back it up outside git.
+/domains/
+# Layout before ADR-0016: still ignored so an unmigrated clone never commits its data
 /raw/
 /knowledge/
 /evals/
-# Static HTML site rendered from knowledge/ (see concept/adr/0013)
 /site/
 /.site.tmp/
-
-# Telegram secrets and sent state (see concept/adr/0005); .env.sample is the template
-/.env
 /.telegram-sent.json
+
+# Telegram and YouTube secrets; .env.sample is the template
+/.env
 
 __pycache__/
 .pytest_cache/

@@ -2,7 +2,7 @@
 name: yt-transcribe
 description: >
   Transcribe a YouTube video into a raw source file (Markdown + YAML provenance
-  metadata, timestamped transcript) in this repo's raw/ folder. Invoke this skill
+  metadata, timestamped transcript) in the raw/ folder of a knowledge domain. Invoke this skill
   whenever the user provides a YouTube URL or video ID and wants a transcript, a
   note, or the video's knowledge ingested — even if they don't use the word
   "transcribe". Also invoke when the user runs /yt-transcribe with a URL or ID.
@@ -17,14 +17,17 @@ from that file is done by the `raw-to-knowledge-base` skill.
 ## Arguments
 
 1. `<url_or_id>` (required): a full YouTube URL or an 11-character video ID.
-2. `[target_dir]` (optional): output directory. Default: `<repo>/raw`.
+2. `--domain <name>` (required when there are several domains): the file goes to
+   `domains/<name>/raw/`. Use the domain of the playlist the video came from, else the one
+   the user names; if they name none, ask. `kb.py domains` lists them.
+3. `--lang <code>`: the language spoken in the video, e.g. `de` (default `en`).
 
 ## Run
 
 Requires `uv` (dependencies are declared inline in the script, PEP 723). From the repo root:
 
 ```bash
-uv run .agent/skills/yt-transcribe/scripts/yt_transcribe.py "<url_or_id>" [--out <target_dir>] [--lang en] [--force]
+uv run .agent/skills/yt-transcribe/scripts/yt_transcribe.py "<url_or_id>" --domain <name> [--lang en] [--force]
 ```
 
 The script prints one JSON line: `{"ok": true, "file": "...", "cached": false}`,
